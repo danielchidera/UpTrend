@@ -120,6 +120,13 @@ function Expenses({
 
   const [recurringError, setRecurringError] = useState("");
 
+  // Expense history filters
+  const [expenseDateFilter, setExpenseDateFilter] = useState("today");
+  const [expenseSearch, setExpenseSearch] = useState("");
+  const [customStartDate, setCustomStartDate] = useState("");
+  const [customEndDate, setCustomEndDate] = useState("");
+
+
   useEffect(() => {
     if (!showForm) return;
 
@@ -523,6 +530,138 @@ function Expenses({
       count: expenses.length,
     };
   }, [expenses]);
+
+
+  // Filter expense history without changing the original records
+const filteredExpenses = useMemo(() => {
+  const today = new Date(`${todayKey}T00:00:00`);
+
+  const getDateKey = (date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+  };
+
+  let startDate = "";
+  let endDate = todayKey;
+
+  if (expenseDateFilter === "today") {
+    startDate = todayKey;
+  }
+
+  if (expenseDateFilter === "yesterday") {
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    startDate = getDateKey(yesterday);
+    endDate = startDate;
+  }
+
+  if (expenseDateFilter === "last7") {
+    const date = new Date(today);
+    date.setDate(date.getDate() - 6);
+
+    startDate = getDateKey(date);
+  }
+
+  if (expenseDateFilter === "thisMonth") {
+    startDate = getDateKey(
+      new Date(today.getFullYear(), today.getMonth(), 1)
+    );
+  }
+
+  if (expenseDateFilter === "lastMonth") {
+    const firstDay = new Date(
+      today.getFullYear(),
+      today.getMonth() - 1,
+      1
+    );
+
+    const lastDay = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      0
+    );
+
+    startDate = getDateKey(firstDay);
+    endDate = getDateKey(lastDay);
+  }
+
+  if (expenseDateFilter === "custom") {
+    startDate = customStartDate;
+    endDate = customEndDate;
+  }
+
+  const search = expenseSearch.trim().toLowerCase();
+
+  return expenses.filter((expense) => {
+    const expenseDate = expense.date || "";
+
+    if (
+      expenseDateFilter !== "all" &&
+      startDate &&
+      expenseDate < startDate
+    ) {
+      return false;
+    }
+
+    if (
+      expenseDateFilter !== "all" &&
+      endDate &&
+      expenseDate > endDate
+    ) {
+      return false;
+    }
+
+    if (
+      expenseDateFilter === "custom" &&
+      customStartDate &&
+      customEndDate &&
+      customStartDate > customEndDate
+    ) {
+      return false;
+    }
+
+    if (search) {
+      const searchableText = [
+        expense.name,
+        expense.category,
+        expense.note,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      if (!searchableText.includes(search)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}, [
+  expenses,
+  expenseDateFilter,
+  expenseSearch,
+  customStartDate,
+  customEndDate,
+  todayKey,
+]);
+
+const filteredExpenseTotal = useMemo(() => {
+  return filteredExpenses.reduce(
+    (sum, expense) => sum + Number(expense.amount || 0),
+    0
+  );
+}, [filteredExpenses]);
+
+const resetExpenseFilters = () => {
+  setExpenseDateFilter("today");
+  setExpenseSearch("");
+  setCustomStartDate("");
+  setCustomEndDate("");
+};
 
   const batchTotals = useMemo(() => {
     const total = expenseForms.reduce(
@@ -2670,6 +2809,104 @@ function Expenses({
         </section>
       )}
 
+
+
+{/* EXPENSE HISTORY FILTERS */}
+<section className="expense-history-filters premium-card">
+  <div className="expense-filter-heading">
+    <div>
+      <div className="mini-label">FIND EXPENSES</div>
+      <h3>Filter expense history</h3>
+      <p>Choose a date range or search for a specific expense.</p>
+    </div>
+
+    <button
+      type="button"
+      className="expense-filter-reset"
+      onClick={resetExpenseFilters}
+    >
+      Reset filters
+    </button>
+  </div>
+
+  <div className="expense-filter-controls">
+    <label className="expense-filter-field">
+      <span>Date range</span>
+
+      <select
+        value={expenseDateFilter}
+        onChange={(event) =>
+          setExpenseDateFilter(event.target.value)
+        }
+      >
+        <option value="all">All Time</option>
+        <option value="today">Today</option>
+        <option value="yesterday">Yesterday</option>
+        <option value="last7">Last 7 Days</option>
+        <option value="thisMonth">This Month</option>
+        <option value="lastMonth">Last Month</option>
+        <option value="custom">Custom Date Range</option>
+      </select>
+    </label>
+
+    <label className="expense-filter-field">
+      <span>Search expenses</span>
+
+      <input
+        type="search"
+        placeholder="Search name, category or note..."
+        value={expenseSearch}
+        onChange={(event) =>
+          setExpenseSearch(event.target.value)
+        }
+      />
+    </label>
+  </div>
+
+  {expenseDateFilter === "custom" && (
+    <div className="expense-custom-date-range">
+      <label className="expense-filter-field">
+        <span>From date</span>
+
+        <input
+          type="date"
+          value={customStartDate}
+          max={customEndDate || undefined}
+          onChange={(event) =>
+            setCustomStartDate(event.target.value)
+          }
+        />
+      </label>
+
+      <label className="expense-filter-field">
+        <span>To date</span>
+
+        <input
+          type="date"
+          value={customEndDate}
+          min={customStartDate || undefined}
+          onChange={(event) =>
+            setCustomEndDate(event.target.value)
+          }
+        />
+      </label>
+    </div>
+  )}
+
+  <div className="expense-filter-summary">
+    <div>
+      <span>Matching records</span>
+      <strong>{formatNumber(filteredExpenses.length)}</strong>
+    </div>
+
+    <div>
+      <span>Filtered spending</span>
+      <strong>{formatMoney(filteredExpenseTotal)}</strong>
+    </div>
+  </div>
+</section>
+
+
       <section className="expenses-list-card premium-card">
         <div className="panel-heading">
           <div>
@@ -2681,37 +2918,44 @@ function Expenses({
           </div>
 
           <span className="expenses-count">
-            {formatNumber(expenses.length)} record
-            {expenses.length === 1
-              ? ""
-              : "s"}
-          </span>
+  {formatNumber(filteredExpenses.length)} of{" "}
+  {formatNumber(expenses.length)} records
+</span>
         </div>
 
         {expenses.length === 0 ? (
-          <div className="expenses-empty">
-            <div>↓</div>
+  <div className="expenses-empty">
+    <div>↓</div>
 
-            <strong>
-              No expenses recorded
-            </strong>
+    <strong>No expenses recorded</strong>
 
-            <span>
-              Your business expenses
-              will appear here after
-              your first record.
-            </span>
+    <span>
+      Your business expenses will appear here after your first record.
+    </span>
 
-            <button
-              onClick={
-                startNewExpenseSession
-              }
-            >
-              + Record Expense
-            </button>
-          </div>
-        ) : (
-          <div className="expenses-table-wrap">
+    <button onClick={startNewExpenseSession}>
+      + Record Expense
+    </button>
+  </div>
+) : filteredExpenses.length === 0 ? (
+  <div className="expenses-empty">
+    <div>⌕</div>
+
+    <strong>No matching expenses found</strong>
+
+    <span>
+      Try another date range or change your search.
+    </span>
+
+    <button
+      type="button"
+      onClick={resetExpenseFilters}
+    >
+      Reset Filters
+    </button>
+  </div>
+) : (
+  <div className="expenses-table-wrap">
             <table className="expenses-table">
               <thead>
                 <tr>
@@ -2726,8 +2970,8 @@ function Expenses({
               </thead>
 
               <tbody>
-                {expenses.map(
-                  (expense) => (
+                {filteredExpenses.map(
+  (expense) => (
                     <tr key={expense.id} data-expense-id={expense.id}>
                       <td>{expense.date}</td>
 

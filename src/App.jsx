@@ -15,6 +15,8 @@ import { useRegisterSW } from "virtual:pwa-register/react";
 import "./App.css";
 
 import { supabase } from "./lib/supabase";
+import AppLock from "./components/AppLock";
+import { loadAppLock } from "./lib/appLock";
 import {
   saveCachedSubscription,
   getCachedSubscription,
@@ -206,7 +208,197 @@ function AppContent() {
 
   const [authLoading, setAuthLoading] = useState(true);
   const [supabaseUser, setSupabaseUser] = useState(null);
+  const [appLocked, setAppLocked] = useState(false);
   const [welcomePopup, setWelcomePopup] = useState(null);
+
+
+
+  const APP_LOCK_TIMEOUT = 30 * 60 * 1000;
+
+useEffect(() => {
+  const userId = supabaseUser?.id;
+
+  if (!userId) {
+    setAppLocked(false);
+    return;
+  }
+
+  let settings = loadAppLock(userId);
+
+  if (!settings?.enabled) {
+    setAppLocked(false);
+    return;
+  }
+
+  const storageKey = `uptrend_app_lock_last_active_${userId}`;
+  const backgroundKey = `uptrend_app_lock_background_${userId}`;
+  let inactivityTimer;
+  let backgroundTimer;
+
+  const scheduleInactivityLock = () => {
+    clearTimeout(inactivityTimer);
+
+    if (appLocked || document.visibilityState !== "visible") return;
+
+    const lastActive =
+      Number(localStorage.getItem(storageKey)) || Date.now();
+
+    const remaining =
+      APP_LOCK_TIMEOUT - (Date.now() - lastActive);
+
+    if (remaining <= 0) {
+      setAppLocked(true);
+      return;
+    }
+
+    inactivityTimer = setTimeout(
+      () => setAppLocked(true),
+      remaining
+    );
+  };
+
+  const recordActivity = () => {
+    if (
+      appLocked ||
+      document.visibilityState !== "visible"
+    ) return;
+
+    localStorage.setItem(storageKey, String(Date.now()));
+    scheduleInactivityLock();
+  };
+
+  const handleVisibility = () => {
+    clearTimeout(backgroundTimer);
+
+    if (document.visibilityState === "hidden") {
+      if (appLocked) return;
+
+      const hiddenAt = Date.now();
+
+      localStorage.setItem(backgroundKey, String(hiddenAt));
+
+      const delay = Number(
+        settings.backgroundLockDelayMs ?? 30000
+      );
+
+      if (delay <= 0) {
+        setAppLocked(true);
+        return;
+      }
+
+      backgroundTimer = setTimeout(() => {
+        setAppLocked(true);
+      }, delay);
+
+      return;
+    }
+
+    const hiddenAt = Number(
+      localStorage.getItem(backgroundKey)
+    );
+
+    if (hiddenAt) {
+      const delay = Number(
+        settings.backgroundLockDelayMs ?? 30000
+      );
+
+      if (Date.now() - hiddenAt >= delay) {
+        setAppLocked(true);
+        return;
+      }
+
+      localStorage.removeItem(backgroundKey);
+    }
+
+    scheduleInactivityLock();
+  };
+
+  if (!Number(localStorage.getItem(storageKey))) {
+    localStorage.setItem(storageKey, String(Date.now()));
+  }
+
+  // Restore the background-lock state after refresh or browser reopening.
+  const previousBackgroundAt = Number(
+    localStorage.getItem(backgroundKey)
+  );
+
+  if (previousBackgroundAt) {
+    const delay = Number(settings.backgroundLockDelayMs ?? 30000);
+    const elapsed = Date.now() - previousBackgroundAt;
+    const remaining = delay - elapsed;
+
+    if (remaining <= 0) {
+      setAppLocked(true);
+    } else {
+      backgroundTimer = setTimeout(() => {
+        setAppLocked(true);
+      }, remaining);
+    }
+  }
+
+  // Record when the browser page is refreshed, closed or navigated away.
+  const handlePageHide = () => {
+    if (!appLocked) {
+      localStorage.setItem(backgroundKey, String(Date.now()));
+    }
+  };
+
+  window.addEventListener("pagehide", handlePageHide);
+
+  scheduleInactivityLock();
+
+  const events = ["pointerdown", "keydown", "touchstart"];
+
+  events.forEach((event) =>
+    window.addEventListener(event, recordActivity)
+  );
+
+  document.addEventListener("visibilitychange", handleVisibility);
+
+  const handleSettingsChange = () => {
+    settings = loadAppLock(userId);
+
+    if (!settings?.enabled) {
+      clearTimeout(inactivityTimer);
+      clearTimeout(backgroundTimer);
+      localStorage.removeItem(backgroundKey);
+      setAppLocked(false);
+      return;
+    }
+
+    if (!Number(localStorage.getItem(storageKey))) {
+      localStorage.setItem(storageKey, String(Date.now()));
+    }
+
+    if (document.visibilityState === "hidden") {
+      handleVisibility();
+    } else {
+      scheduleInactivityLock();
+    }
+  };
+
+  window.addEventListener(
+    "uptrend:app-lock-settings-changed",
+    handleSettingsChange
+  );
+
+  return () => {
+    clearTimeout(inactivityTimer);
+    clearTimeout(backgroundTimer);
+
+    events.forEach((event) =>
+      window.removeEventListener(event, recordActivity)
+    );
+
+    document.removeEventListener("visibilitychange", handleVisibility);
+    window.removeEventListener("pagehide", handlePageHide);
+
+    window.removeEventListener(
+      "uptrend:app-lock-settings-changed",
+      handleSettingsChange
+    );
+  };
+}, [supabaseUser?.id, appLocked]);
 
   /* =========================================================
      UPTREND SUBSCRIPTION STATE
@@ -1508,7 +1700,7 @@ const handlePaystackPayment = async () => {
      SUBSCRIPTION LOADING
   ========================================================= */
 
-  if (subscriptionLoading) {
+  if (subscriptionLoading && !appLocked) {
     return (
       <div className="command-app">
         <main className="command-main">
@@ -1723,13 +1915,13 @@ const handlePaystackPayment = async () => {
         );
 
       case "settings":
-        return (
-          <Settings
-            subscription={subscription}
-            onLogout={handleLogout}
-          />
-        );
-
+  return (
+    <Settings
+      subscription={subscription}
+      onLogout={handleLogout}
+      userId={supabaseUser?.id}
+    />
+  );
       default:
         /*
          * This should no longer be reached for a valid route.
@@ -1871,7 +2063,26 @@ const handlePaystackPayment = async () => {
           </div>
         </div>
       )}
+      {appLocked && supabaseUser && (
+        <AppLock
+  userId={supabaseUser.id}
+  userEmail={supabaseUser.email}
+          onUnlock={() => {
+            const userId = supabaseUser.id;
 
+            localStorage.setItem(
+              `uptrend_app_lock_last_active_${userId}`,
+              String(Date.now())
+            );
+
+            localStorage.removeItem(
+              `uptrend_app_lock_background_${userId}`
+            );
+
+            setAppLocked(false);
+          }}
+        />
+      )}
     </div>
   );
 }

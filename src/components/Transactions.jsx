@@ -29,8 +29,24 @@ const formatTransactionDate = (date) => {
   });
 };
 
+const getTransactionDateKey = (value) => {
+  if (!value) return "";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+};
+
 function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
   const [filter, setFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("today");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -539,8 +555,49 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
 
   const visibleTransactions = useMemo(() => {
     const query = search.trim().toLowerCase();
+    const today = new Date();
+    const todayKey = getTransactionDateKey(today);
+
+    let rangeStart = "";
+    let rangeEnd = "";
+
+    if (dateFilter === "today") {
+      rangeStart = todayKey;
+      rangeEnd = todayKey;
+    } else if (dateFilter === "yesterday") {
+      const yesterday = new Date(today);
+      yesterday.setDate(yesterday.getDate() - 1);
+      rangeStart = getTransactionDateKey(yesterday);
+      rangeEnd = rangeStart;
+    } else if (dateFilter === "last7days") {
+      const sevenDaysAgo = new Date(today);
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+      rangeStart = getTransactionDateKey(sevenDaysAgo);
+      rangeEnd = todayKey;
+    } else if (dateFilter === "thisMonth") {
+      rangeStart = getTransactionDateKey(
+        new Date(today.getFullYear(), today.getMonth(), 1)
+      );
+      rangeEnd = todayKey;
+    } else if (dateFilter === "lastMonth") {
+      rangeStart = getTransactionDateKey(
+        new Date(today.getFullYear(), today.getMonth() - 1, 1)
+      );
+      rangeEnd = getTransactionDateKey(
+        new Date(today.getFullYear(), today.getMonth(), 0)
+      );
+    } else if (dateFilter === "custom") {
+      rangeStart = startDate;
+      rangeEnd = endDate;
+    }
 
     return transactions.filter((item) => {
+      const transactionDate = getTransactionDateKey(item.date);
+
+      if (!transactionDate) return false;
+      if (rangeStart && transactionDate < rangeStart) return false;
+      if (rangeEnd && transactionDate > rangeEnd) return false;
+
       const matchesFilter =
         filter === "all" ||
         (filter === "credit" &&
@@ -589,6 +646,9 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
   }, [
     transactions,
     filter,
+    dateFilter,
+    startDate,
+    endDate,
     search,
     typeFilter,
     categoryFilter,
@@ -1244,6 +1304,62 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
             </div>
 
             <div className="transactions-filters">
+              <select
+                className="transactions-date-filter"
+                value={dateFilter}
+                onChange={(event) => setDateFilter(event.target.value)}
+                aria-label="Filter transactions by date"
+              >
+                <option value="today">Today</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="last7days">Last 7 Days</option>
+                <option value="thisMonth">This Month</option>
+                <option value="lastMonth">Last Month</option>
+                <option value="custom">Custom Date Range</option>
+                <option value="all">All Time</option>
+              </select>
+
+              {dateFilter === "custom" && (
+                <div className="transactions-custom-dates">
+                  <label>
+                    From
+                    <input
+                      type="date"
+                      value={startDate}
+                      max={endDate || undefined}
+                      onChange={(event) => setStartDate(event.target.value)}
+                    />
+                  </label>
+
+                  <label>
+                    To
+                    <input
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(event) => setEndDate(event.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="transactions-reset-filter"
+                onClick={() => {
+                  setDateFilter("today");
+                  setStartDate("");
+                  setEndDate("");
+                  setFilter("all");
+                  setTypeFilter("all");
+                  setCategoryFilter("all");
+                  setStatusFilter("all");
+                  setSearch("");
+                }}
+              >
+                Reset Filters
+              </button>
+
               <label className="transactions-search">
                 <span>⌕</span>
                 <input

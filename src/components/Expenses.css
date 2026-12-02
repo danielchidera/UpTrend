@@ -2659,3 +2659,161 @@ html[data-theme="light"] .recurring-expense-row > div:nth-child(2) strong {
     width: 100%;
   }
 }
+
+
+
+
+/* ========================================
+   EXPENSE HISTORY FILTERS
+======================================== */
+
+.expense-history-filters {
+  padding: 24px;
+  margin: 26px 0;
+  border-radius: 22px;
+  border: 1px solid var(--border, rgba(255,255,255,0.08));
+  background: var(--card, #0b100e);
+  position: relative;
+}
+
+.expense-filter-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.expense-filter-heading h3 {
+  margin: 7px 0;
+  font-size: 20px;
+  font-weight: 750;
+}
+
+.expense-filter-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.expense-filter-reset {
+  border: 1px solid var(--border, rgba(255,255,255,0.12));
+  background: transparent;
+  color: var(--text, #fff);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.expense-filter-reset:hover {
+  border-color: #10b981;
+  color: #10b981;
+}
+
+.expense-filter-controls,
+.expense-custom-date-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.expense-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.expense-filter-field > span {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.expense-filter-field input,
+.expense-filter-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border, rgba(255,255,255,0.12));
+  background: var(--input-bg, #101713);
+  color: var(--text, #fff);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.expense-filter-field input:focus,
+.expense-filter-field select:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16,185,129,0.10);
+}
+
+.expense-custom-date-range {
+  margin-top: 16px;
+}
+
+.expense-filter-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(16,185,129,0.07);
+}
+
+.expense-filter-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.expense-filter-summary span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.expense-filter-summary strong {
+  font-size: 17px;
+  font-weight: 800;
+  color: #10b981;
+}
+
+@media (max-width: 600px) {
+  .expense-history-filters {
+    padding: 17px;
+    margin: 20px 0;
+    border-radius: 18px;
+  }
+
+  .expense-filter-heading {
+    flex-direction: column;
+  }
+
+  .expense-filter-controls,
+  .expense-custom-date-range {
+    grid-template-columns: 1fr;
+  }
+
+  .expense-filter-reset {
+    width: 100%;
+  }
+
+  .expense-filter-summary {
+    align-items: flex-start;
+  }
+
+  .expense-filter-summary strong {
+    font-size: 15px;
+  }
+}

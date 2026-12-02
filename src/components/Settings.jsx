@@ -3,11 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { useTheme } from "../context/ThemeContext";
 import BackupCenter from "./BackupCenter";
 import { supabase } from "../lib/supabase";
+import {
+  createPinRecord,
+  saveAppLock,
+  loadAppLock,
+  verifyPin,
+  removeAppLock,
+} from "../lib/appLock";
 
-function Settings({
-  subscription,
-  onLogout,
-}) {
+function Settings({ subscription, onLogout, userId }) {
   const {
     themeMode,
     effectiveTheme,
@@ -27,9 +31,270 @@ function Settings({
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMessage, setProfileMessage] = useState("");
   const [profileError, setProfileError] = useState("");
+const [appLockSettings, setAppLockSettings] = useState(null);
+const [appLockPin, setAppLockPin] = useState("");
+const [confirmAppLockPin, setConfirmAppLockPin] = useState("");
+const [appLockMessage, setAppLockMessage] = useState("");
+const [appLockError, setAppLockError] = useState("");
+const [appLockSaving, setAppLockSaving] = useState(false);
+const [appLockDelay, setAppLockDelay] = useState("30000");
+const [passkeyLoading, setPasskeyLoading] = useState(false);
+const [passkeyMessage, setPasskeyMessage] = useState("");
+const [passkeyError, setPasskeyError] = useState("");
+const [registeredPasskeys, setRegisteredPasskeys] = useState([]);
+
+
+
+useEffect(() => {
+  if (!userId) return;
+  const settings = loadAppLock(userId);
+  setAppLockSettings(settings);
+  setAppLockDelay(String(settings?.backgroundLockDelayMs ?? 30000));
+}, [userId]);
+
+useEffect(() => {
+  let cancelled = false;
+
+  const loadRegisteredPasskeys = async () => {
+    if (!userId) {
+      setRegisteredPasskeys([]);
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase.auth.passkey.list();
+
+      if (error) throw error;
+
+      if (!cancelled) {
+        setRegisteredPasskeys(data || []);
+      }
+    } catch (error) {
+      if (!cancelled) {
+        setPasskeyError(
+          error.message || "Could not load registered passkeys."
+        );
+      }
+    }
+  };
+
+  loadRegisteredPasskeys();
+
+  return () => {
+    cancelled = true;
+  };
+}, [userId]);
+
 
   const [accountEmail, setAccountEmail] = useState("");
   const [accountLoading, setAccountLoading] = useState(false);
+const handleEnableAppLock = async () => {
+  setAppLockError("");
+  setAppLockMessage("");
+
+  if (!userId) {
+    setAppLockError("Please sign in again.");
+    return;
+  }
+
+  if (!/^\d{4}$/.test(appLockPin)) {
+    setAppLockError("Enter a four-digit PIN.");
+    return;
+  }
+
+  if (appLockPin !== confirmAppLockPin) {
+    setAppLockError("Your PINs do not match.");
+    return;
+  }
+
+  try {
+    setAppLockSaving(true);
+
+    const pinRecord = await createPinRecord(appLockPin);
+
+    const settings = {
+      ...pinRecord,
+      enabled: true,
+    };
+
+    saveAppLock(userId, settings);
+    localStorage.setItem(
+      `uptrend_app_lock_last_active_${userId}`,
+      String(Date.now())
+    );
+
+    setAppLockSettings(settings);
+    setAppLockPin("");
+    setConfirmAppLockPin("");
+    setAppLockMessage("App Lock has been enabled successfully.");
+    window.dispatchEvent(
+      new CustomEvent("uptrend:app-lock-settings-changed")
+    );
+  } catch (error) {
+    setAppLockError(error.message || "Could not enable App Lock.");
+  } finally {
+    setAppLockSaving(false);
+  }
+};
+
+const handleAppLockDelayChange = (value) => {
+  setAppLockDelay(value);
+
+  if (!userId || !appLockSettings?.enabled) return;
+
+  const updated = {
+    ...appLockSettings,
+    backgroundLockDelayMs: Number(value),
+  };
+
+  saveAppLock(userId, updated);
+  setAppLockSettings(updated);
+
+  window.dispatchEvent(
+    new CustomEvent("uptrend:app-lock-settings-changed")
+  );
+};
+
+const handleDisableAppLock = async () => {
+  setAppLockError("");
+  setAppLockMessage("");
+
+  if (!appLockSettings || !userId) return;
+
+  try {
+    setAppLockSaving(true);
+
+    const isValid = await verifyPin(appLockPin, appLockSettings);
+
+    if (!isValid) {
+      setAppLockError("Incorrect PIN. App Lock remains enabled.");
+      return;
+    }
+
+    removeAppLock(userId);
+    localStorage.removeItem(
+      `uptrend_app_lock_last_active_${userId}`
+    );
+
+    setAppLockSettings(null);
+    window.dispatchEvent(
+      new CustomEvent("uptrend:app-lock-settings-changed")
+    );
+    setAppLockPin("");
+    setAppLockMessage("App Lock has been disabled.");
+  } catch {
+    setAppLockError("Could not update App Lock settings.");
+  } finally {
+    setAppLockSaving(false);
+  }
+};
+
+
+  const handleRegisterPasskey = async () => {
+  setPasskeyError("");
+  setPasskeyMessage("");
+
+  try {
+    setPasskeyLoading(true);
+
+    const { data, error } =
+      await supabase.auth.registerPasskey();
+
+    if (error) throw error;
+
+    setPasskeyMessage(
+      `Passkey registered successfully${data?.friendly_name ? `: ${data.friendly_name}` : "."}`
+    );
+
+    const { data: passkeys, error: listError } =
+      await supabase.auth.passkey.list();
+
+    if (listError) throw listError;
+
+    setRegisteredPasskeys(passkeys || []);
+  } catch (error) {
+    setPasskeyError(
+      error.message || "Could not register your passkey."
+    );
+  } finally {
+    setPasskeyLoading(false);
+  }
+};
+
+
+
+  const handleRenamePasskey = async (passkey) => {
+    const friendlyName = window.prompt(
+      "Enter a new name for this device:",
+      passkey.friendly_name || "My device"
+    );
+
+    if (friendlyName === null) return;
+
+    const name = friendlyName.trim();
+
+    if (!name || name.length > 120) {
+      setPasskeyError("Enter a device name between 1 and 120 characters.");
+      return;
+    }
+
+    try {
+      setPasskeyLoading(true);
+      setPasskeyError("");
+      setPasskeyMessage("");
+
+      const { error } = await supabase.auth.passkey.update({
+        passkeyId: passkey.id,
+        friendlyName: name,
+      });
+
+      if (error) throw error;
+
+      const { data, error: listError } =
+        await supabase.auth.passkey.list();
+
+      if (listError) throw listError;
+
+      setRegisteredPasskeys(data || []);
+      setPasskeyMessage("Device name updated successfully.");
+    } catch (error) {
+      setPasskeyError(error.message || "Could not rename this device.");
+    } finally {
+      setPasskeyLoading(false);
+    }
+  };
+
+  const handleDeletePasskey = async (passkey) => {
+    const confirmed = window.confirm(
+      `Remove the passkey "${passkey.friendly_name || "This device"}"?`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setPasskeyLoading(true);
+      setPasskeyError("");
+      setPasskeyMessage("");
+
+      const { error } = await supabase.auth.passkey.delete({
+        passkeyId: passkey.id,
+      });
+
+      if (error) throw error;
+
+      const { data, error: listError } =
+        await supabase.auth.passkey.list();
+
+      if (listError) throw listError;
+
+      setRegisteredPasskeys(data || []);
+      setPasskeyMessage("Passkey removed successfully.");
+    } catch (error) {
+      setPasskeyError(error.message || "Could not remove this passkey.");
+    } finally {
+      setPasskeyLoading(false);
+    }
+  };
 
   const [notificationPreferences, setNotificationPreferences] =
     useState({
@@ -115,6 +380,7 @@ function Settings({
       ],
       security: [
         { target: ".security-status-card", title: "Password Protection", text: "This card confirms that your UpTrend account is protected by its authentication password." },
+        { target: ".security-app-lock-card", title: "App Lock", text: "Create a four-digit PIN to protect UpTrend when you step away. App Lock automatically locks after 30 minutes of inactivity." },
         { target: ".security-password-card", title: "Change Your Password", text: "Use this section to replace your current account password. Choose a strong password with at least eight characters." },
         { target: ".security-password-fields", title: "Password Fields", text: "Enter your new password, then enter it again to confirm. Both entries must match." },
         { target: ".security-password-input:nth-of-type(1)", title: "New Password", text: "Enter the new password you want to use. It must contain at least eight characters." },
@@ -1005,6 +1271,245 @@ function Settings({
                 </span>
 
               </div>
+
+
+              <div className="security-app-lock-card">
+                <div className="app-lock-panel-heading">
+                  <div className="app-lock-heading-icon" aria-hidden="true">
+                    <span>⌑</span>
+                  </div>
+
+                  <div className="app-lock-heading-copy">
+                    <span className="app-lock-eyebrow">UPTREND SECURITY</span>
+                    <h3>App Lock Protection</h3>
+                    <p>Add an extra layer of privacy to your business.</p>
+                  </div>
+
+                  <span className={`app-lock-status ${appLockSettings?.enabled ? "is-enabled" : "is-disabled"}`}>
+                    <span className="app-lock-status-dot" />
+                    {appLockSettings?.enabled ? "ACTIVE" : "OFF"}
+                  </span>
+                </div>
+
+                <div className="app-lock-panel-divider" />
+
+                <div className="app-lock-control-group">
+                  <strong className="app-lock-field-label">
+                    Biometric unlock
+                  </strong>
+
+                  <p className="app-lock-field-hint">
+                    Register your device passkey to use fingerprint,
+                    face recognition or your device PIN where supported.
+                  </p>
+
+                  <button
+                    type="button"
+                    className="app-lock-primary-button"
+                    onClick={handleRegisterPasskey}
+                    disabled={passkeyLoading}
+                  >
+                    {passkeyLoading ? "Registering..." : "Register a Passkey"}
+                  </button>
+
+                  {passkeyError && (
+                    <p className="app-lock-feedback app-lock-feedback-error">
+                      {passkeyError}
+                    </p>
+                  )}
+
+                  {passkeyMessage && (
+                    <p className="app-lock-feedback app-lock-feedback-success">
+                      {passkeyMessage}
+                    </p>
+                  )}
+
+                  <div className="registered-passkeys">
+                    <strong className="app-lock-field-label">
+                      Registered devices ({registeredPasskeys.length})
+                    </strong>
+
+                    {registeredPasskeys.length > 0 ? (
+                      registeredPasskeys.map((passkey) => (
+                        <div
+                          className="registered-passkey-item"
+                          key={passkey.id}
+                        >
+                          <span aria-hidden="true">🔐</span>
+                          <div>
+                            <strong>
+                              {passkey.friendly_name || "This device"}
+                            </strong>
+                            <small>
+                              Registered:{" "}
+                              {passkey.created_at
+                                ? new Date(passkey.created_at).toLocaleDateString()
+                                : "Date unavailable"}
+                            </small>
+
+                            <div className="registered-passkey-actions">
+                              <button
+                                type="button"
+                                onClick={() => handleRenamePasskey(passkey)}
+                                disabled={passkeyLoading}
+                              >
+                                Rename
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePasskey(passkey)}
+                                disabled={passkeyLoading}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="app-lock-field-hint">
+                        No passkeys registered yet.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="app-lock-panel-divider" />
+
+                {appLockSettings?.enabled ? (
+                  <>
+                    <div className="app-lock-enabled-notice">
+                      <span className="app-lock-notice-icon">✓</span>
+                      <div>
+                        <strong>Your app is protected</strong>
+                        <span>Your four-digit PIN is required when the selected lock condition is met.</span>
+                      </div>
+                    </div>
+
+                    <div className="app-lock-control-group">
+                      <label className="app-lock-field-label" htmlFor="app-lock-delay">
+                        Lock when leaving UpTrend
+                      </label>
+                      <p className="app-lock-field-hint">
+                        Choose how quickly the app locks when you leave the browser.
+                      </p>
+
+                      <div className="app-lock-select-wrap">
+                        <select
+                          id="app-lock-delay"
+                          value={appLockDelay}
+                          onChange={(event) =>
+                            handleAppLockDelayChange(event.target.value)
+                          }
+                        >
+                          <option value="0">Immediately</option>
+                          <option value="30000">After 30 seconds</option>
+                          <option value="60000">After 1 minute</option>
+                        </select>
+                        <span aria-hidden="true">⌄</span>
+                      </div>
+                    </div>
+
+                    <div className="app-lock-panel-divider" />
+
+                    <div className="app-lock-control-group">
+                      <label className="app-lock-field-label" htmlFor="app-lock-disable-pin">
+                        Confirm your PIN to disable
+                      </label>
+                      <input
+                        id="app-lock-disable-pin"
+                        className="app-lock-pin-input"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={4}
+                        placeholder="Enter your 4-digit PIN"
+                        value={appLockPin}
+                        onChange={(event) =>
+                          setAppLockPin(event.target.value.replace(/\\D/g, ""))
+                        }
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="app-lock-primary-button app-lock-disable-button"
+                      onClick={handleDisableAppLock}
+                      disabled={appLockSaving}
+                    >
+                      {appLockSaving ? "Please wait..." : "Disable App Lock"}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="app-lock-intro">
+                      <strong>Secure your UpTrend workspace</strong>
+                      <p>Create a private four-digit PIN. You will need it to unlock the app after it locks.</p>
+                    </div>
+
+                    <div className="app-lock-control-group">
+                      <label className="app-lock-field-label" htmlFor="app-lock-create-pin">
+                        Create PIN
+                      </label>
+                      <input
+                        id="app-lock-create-pin"
+                        className="app-lock-pin-input"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        maxLength={4}
+                        placeholder="Enter four digits"
+                        value={appLockPin}
+                        onChange={(event) =>
+                          setAppLockPin(event.target.value.replace(/\\D/g, ""))
+                        }
+                      />
+                    </div>
+
+                    <div className="app-lock-control-group">
+                      <label className="app-lock-field-label" htmlFor="app-lock-confirm-pin">
+                        Confirm PIN
+                      </label>
+                      <input
+                        id="app-lock-confirm-pin"
+                        className="app-lock-pin-input"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        maxLength={4}
+                        placeholder="Re-enter your four digits"
+                        value={confirmAppLockPin}
+                        onChange={(event) =>
+                          setConfirmAppLockPin(event.target.value.replace(/\\D/g, ""))
+                        }
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="app-lock-primary-button"
+                      onClick={handleEnableAppLock}
+                      disabled={appLockSaving}
+                    >
+                      {appLockSaving ? "Activating..." : "Enable App Lock"}
+                    </button>
+                  </>
+                )}
+
+                {appLockError && (
+                  <p className="app-lock-feedback app-lock-feedback-error" role="alert">
+                    {appLockError}
+                  </p>
+                )}
+
+                {appLockMessage && (
+                  <p className="app-lock-feedback app-lock-feedback-success" role="status">
+                    {appLockMessage}
+                  </p>
+                )}
+              </div>
+
 
               <div className="security-password-card">
 

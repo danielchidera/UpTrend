@@ -16,6 +16,9 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
   const [activityLoading, setActivityLoading] = useState(true);
   const [error, setError] = useState("");
   const [activityFilter, setActivityFilter] = useState("all");
+  const [activityDateFilter, setActivityDateFilter] = useState("today");
+  const [activityStartDate, setActivityStartDate] = useState("");
+  const [activityEndDate, setActivityEndDate] = useState("");
 
   const isBusiness = isBusinessSubscriptionActive(subscription);
 
@@ -337,16 +340,75 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
   }, [products]);
 
   const filteredActivity = useMemo(() => {
-    if (activityFilter === "in") {
-      return activity.filter((item) => item.direction === "in");
+    const today = new Date();
+    const todayKey = getLocalDateKey(today);
+
+    let startDate = "";
+    let endDate = todayKey;
+
+    if (activityDateFilter === "today") {
+      startDate = todayKey;
+      endDate = todayKey;
+    } else if (activityDateFilter === "yesterday") {
+      const yesterday = new Date(today);
+      yesterday.setDate(yesterday.getDate() - 1);
+      startDate = getLocalDateKey(yesterday);
+      endDate = startDate;
+    } else if (activityDateFilter === "last7days") {
+      const sevenDaysAgo = new Date(today);
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+      startDate = getLocalDateKey(sevenDaysAgo);
+    } else if (activityDateFilter === "thisMonth") {
+      startDate = getLocalDateKey(
+        new Date(today.getFullYear(), today.getMonth(), 1)
+      );
+    } else if (activityDateFilter === "lastMonth") {
+      startDate = getLocalDateKey(
+        new Date(today.getFullYear(), today.getMonth() - 1, 1)
+      );
+      endDate = getLocalDateKey(
+        new Date(today.getFullYear(), today.getMonth(), 0)
+      );
+    } else if (activityDateFilter === "custom") {
+      startDate = activityStartDate;
+      endDate = activityEndDate;
+    } else if (activityDateFilter === "all") {
+      startDate = "";
+      endDate = "";
     }
 
-    if (activityFilter === "out") {
-      return activity.filter((item) => item.direction === "out");
-    }
+    return activity.filter((item) => {
+      if (
+        activityFilter === "in" &&
+        item.direction !== "in"
+      ) {
+        return false;
+      }
 
-    return activity;
-  }, [activity, activityFilter]);
+      if (
+        activityFilter === "out" &&
+        item.direction !== "out"
+      ) {
+        return false;
+      }
+
+      const activityDate = getLocalDateKey(
+        item.occurred_at || item.created_at
+      );
+
+      if (!activityDate) return false;
+      if (startDate && activityDate < startDate) return false;
+      if (endDate && activityDate > endDate) return false;
+
+      return true;
+    });
+  }, [
+    activity,
+    activityFilter,
+    activityDateFilter,
+    activityStartDate,
+    activityEndDate,
+  ]);
 
   const inventoryAnalytics = useMemo(() => {
     const movements = (activity || [])
@@ -1684,7 +1746,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
                 </thead>
 
                 <tbody>
-                  {activity.slice(0, 500).map((item) => (
+                  {filteredActivity.map((item) => (
                     <tr key={item.id}>
                       <td>{formatDate(item.occurred_at)}</td>
                       <td>
@@ -1765,6 +1827,59 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
               onClick={() => setActivityFilter("out")}
             >
               Stock Out
+            </button>
+          </div>
+
+          <div className="activity-date-filters">
+            <select
+              value={activityDateFilter}
+              onChange={(e) => setActivityDateFilter(e.target.value)}
+              aria-label="Filter inventory activity by date"
+            >
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="last7days">Last 7 Days</option>
+              <option value="thisMonth">This Month</option>
+              <option value="lastMonth">Last Month</option>
+              <option value="custom">Custom Date Range</option>
+              <option value="all">All Time</option>
+            </select>
+
+            {activityDateFilter === "custom" && (
+              <div className="activity-custom-dates">
+                <label>
+                  From
+                  <input
+                    type="date"
+                    value={activityStartDate}
+                    max={activityEndDate || undefined}
+                    onChange={(e) => setActivityStartDate(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  To
+                  <input
+                    type="date"
+                    value={activityEndDate}
+                    min={activityStartDate || undefined}
+                    onChange={(e) => setActivityEndDate(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="activity-reset-filter"
+              onClick={() => {
+                setActivityDateFilter("today");
+                setActivityStartDate("");
+                setActivityEndDate("");
+                setActivityFilter("all");
+              }}
+            >
+              Reset Filters
             </button>
           </div>
         </div>

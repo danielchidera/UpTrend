@@ -1849,3 +1849,442 @@ html[data-theme="light"] .security-password-input input {
     margin-left: 54px;
   }
 }
+
+/* =========================================================
+   UPTREND APP LOCK — PREMIUM EMERALD & GOLD
+========================================================= */
+
+.security-app-lock-card {
+  position: relative;
+  overflow: hidden;
+  padding: 22px;
+  margin: 18px 0;
+  border: 1px solid rgba(201, 161, 74, 0.28);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(201,161,74,.13), transparent 38%),
+    linear-gradient(145deg, #073d2b 0%, #052c20 55%, #031e17 100%);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+  color: #fff;
+}
+
+.security-app-lock-card h3,
+.security-app-lock-card h4 {
+  color: #f4d58a;
+}
+
+.security-app-lock-card p,
+.security-app-lock-card small {
+  color: rgba(255,255,255,.72);
+  line-height: 1.6;
+}
+
+.security-app-lock-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 18px 0 10px;
+  color: #f5e5bd;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.security-app-lock-card input,
+.security-app-lock-card select {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid rgba(224, 190, 111, 0.35);
+  border-radius: 12px;
+  outline: none;
+  background: rgba(0, 0, 0, 0.22);
+  color: #fff;
+  font: inherit;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+
+.security-app-lock-card select {
+  cursor: pointer;
+}
+
+.security-app-lock-card select option {
+  background: #073d2b;
+  color: #fff;
+}
+
+.security-app-lock-card input::placeholder {
+  color: rgba(255,255,255,.43);
+}
+
+.security-app-lock-card input:focus,
+.security-app-lock-card select:focus {
+  border-color: #e3bd68;
+  box-shadow: 0 0 0 3px rgba(227,189,104,.13);
+}
+
+.security-app-lock-card button {
+  min-height: 46px;
+  padding: 0 20px;
+  border: 1px solid #e2bd70;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f0d38f, #c99b42);
+  color: #173b2b;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform .2s ease, filter .2s ease;
+}
+
+.security-app-lock-card button:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.security-app-lock-card button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.security-app-lock-card .app-lock-delay-label {
+  max-width: 440px;
+}
+
+.security-app-lock-card .app-lock-message {
+  color: #a8edc1;
+}
+
+.security-app-lock-card .app-lock-error {
+  color: #ffb1a8;
+}
+
+.security-app-lock-card input[type="password"] {
+  letter-spacing: 3px;
+}
+
+@media (max-width: 650px) {
+  .security-app-lock-card {
+    padding: 18px 15px;
+    margin: 14px 0;
+    border-radius: 17px;
+  }
+
+  .security-app-lock-card button {
+    width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .security-app-lock-card {
+    padding: 15px 12px;
+  }
+
+  .security-app-lock-card input,
+  .security-app-lock-card select {
+    min-height: 45px;
+    font-size: 13px;
+  }
+}
+
+
+/* APP LOCK PREMIUM PANEL DETAILS */
+
+.app-lock-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex-wrap: wrap;
+}
+
+.app-lock-heading-icon {
+  width: 50px;
+  height: 50px;
+  flex: 0 0 50px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(226,189,112,.45);
+  border-radius: 15px;
+  background: rgba(226,189,112,.12);
+  color: #f0d38f;
+  font-size: 29px;
+}
+
+.app-lock-heading-copy {
+  flex: 1;
+  min-width: 150px;
+}
+
+.app-lock-eyebrow {
+  color: #d9b86e;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.app-lock-heading-copy h3 {
+  margin: 4px 0;
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.app-lock-heading-copy p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.app-lock-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 30px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .7px;
+}
+
+.app-lock-status.is-enabled {
+  color: #9cf0b9;
+  background: rgba(80,210,125,.13);
+  border: 1px solid rgba(80,210,125,.25);
+}
+
+.app-lock-status.is-disabled {
+  color: #f0d38f;
+  background: rgba(226,189,112,.10);
+  border: 1px solid rgba(226,189,112,.22);
+}
+
+.app-lock-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.app-lock-panel-divider {
+  height: 1px;
+  margin: 20px 0;
+  background: rgba(226,189,112,.17);
+}
+
+.app-lock-enabled-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(92,210,137,.2);
+  border-radius: 13px;
+  background: rgba(60,180,105,.09);
+}
+
+.app-lock-notice-icon {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 27px;
+  border-radius: 50%;
+  background: rgba(92,210,137,.18);
+  color: #a5f0bd;
+  font-weight: 900;
+}
+
+.app-lock-enabled-notice div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.app-lock-enabled-notice strong,
+.app-lock-intro strong {
+  color: #f4d58a;
+  font-size: 13px;
+}
+
+.app-lock-enabled-notice span:last-child {
+  color: rgba(255,255,255,.7);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.app-lock-intro {
+  margin: 4px 0 18px;
+}
+
+.app-lock-intro p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.app-lock-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 17px;
+}
+
+.security-app-lock-card .app-lock-field-label {
+  margin: 0;
+  color: #f5e5bd;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.app-lock-field-hint {
+  margin: 0;
+  font-size: 11px;
+}
+
+.security-app-lock-card .app-lock-select-wrap {
+  position: relative;
+}
+
+.security-app-lock-card .app-lock-select-wrap select {
+  appearance: none;
+  padding-right: 42px;
+}
+
+.app-lock-select-wrap > span {
+  position: absolute;
+  top: 50%;
+  right: 15px;
+  transform: translateY(-50%);
+  color: #e2bd70;
+  pointer-events: none;
+  font-size: 19px;
+}
+
+.security-app-lock-card .app-lock-pin-input {
+  letter-spacing: 5px;
+  font-size: 15px;
+}
+
+.security-app-lock-card .app-lock-primary-button {
+  display: block;
+  width: 100%;
+  margin-top: 20px;
+  min-height: 49px;
+  letter-spacing: .2px;
+  box-shadow: 0 6px 16px rgba(0,0,0,.18);
+}
+
+.security-app-lock-card .app-lock-disable-button {
+  background: rgba(255,255,255,.07);
+  border-color: rgba(226,189,112,.35);
+  color: #f0d38f;
+  box-shadow: none;
+}
+
+.app-lock-feedback {
+  padding: 11px 13px;
+  margin: 14px 0 0;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.app-lock-feedback-error {
+  color: #ffc0b8 !important;
+  background: rgba(220,70,60,.12);
+  border: 1px solid rgba(255,130,115,.2);
+}
+
+.app-lock-feedback-success {
+  color: #a8efbf !important;
+  background: rgba(60,180,105,.11);
+  border: 1px solid rgba(100,220,140,.2);
+}
+
+@media (max-width: 480px) {
+  .app-lock-panel-heading {
+    gap: 10px;
+  }
+
+  .app-lock-heading-icon {
+    width: 43px;
+    height: 43px;
+    flex-basis: 43px;
+  }
+
+  .app-lock-heading-copy h3 {
+    font-size: 16px;
+  }
+
+  .app-lock-status {
+    margin-left: auto;
+  }
+
+  .app-lock-panel-divider {
+    margin: 16px 0;
+  }
+}
+
+
+/* Registered Passkey Device Management */
+.registered-passkeys {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid rgba(226, 189, 112, 0.2);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.registered-passkey-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(226, 189, 112, 0.16);
+  border-radius: 10px;
+  background: rgba(0, 70, 45, 0.25);
+}
+
+.registered-passkey-item > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.registered-passkey-item strong {
+  display: block;
+  color: #f5e5bd;
+  font-size: 12px;
+}
+
+.registered-passkey-item small {
+  display: block;
+  margin-top: 5px;
+  color: #b9c9bf;
+  font-size: 10px;
+}
+
+.registered-passkey-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.registered-passkey-actions button {
+  padding: 7px 13px;
+  border: 1px solid rgba(226, 189, 112, 0.4);
+  border-radius: 7px;
+  background: rgba(0, 100, 65, 0.35);
+  color: #f0d38f;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.registered-passkey-actions button:last-child {
+  background: rgba(160, 45, 45, 0.15);
+  border-color: rgba(255, 130, 115, 0.3);
+  color: #ffc0b8;
+}
+
+.registered-passkey-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
