@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 
-set -e
+set -Eeuo pipefail
 
 cd ~/UpTrend
 
@@ -9,6 +9,7 @@ echo "=================================="
 echo "       UPTREND AUTO DEPLOY"
 echo "=================================="
 
+# 1. Check branch
 BRANCH=$(git branch --show-current)
 
 if [ "$BRANCH" != "main" ]; then
@@ -16,15 +17,46 @@ if [ "$BRANCH" != "main" ]; then
     exit 1
 fi
 
-if [ -z "$(git status --porcelain)" ]; then
-    echo "No new changes found."
+# 2. Check GitHub connection and latest remote state
+echo ""
+echo "Checking GitHub connection..."
+
+git fetch origin main
+
+REMOTE_AHEAD=$(git rev-list --count HEAD..origin/main)
+
+if [ "$REMOTE_AHEAD" -gt 0 ]; then
+    echo "ERROR: GitHub has commits missing from your local branch."
+    echo "Please review and synchronize your branch before deploying."
+    exit 1
+fi
+
+# 3. Stage everything
+git add -A
+
+echo ""
+echo "Changes detected:"
+git status --short
+
+# 4. Check staged changes
+git diff --cached --check
+
+HAS_CHANGES=false
+
+if ! git diff --cached --quiet; then
+    HAS_CHANGES=true
+fi
+
+# 5. Check pending commits
+PENDING_COMMITS=$(git rev-list --count origin/main..HEAD)
+
+if [ "$HAS_CHANGES" = false ] && [ "$PENDING_COMMITS" -eq 0 ]; then
+    echo ""
+    echo "No new changes or pending commits."
     exit 0
 fi
 
-echo ""
-echo "New changes detected:"
-git status --short
-
+# 6. Build UpTrend
 echo ""
 echo "Building UpTrend..."
 
@@ -46,30 +78,90 @@ else
     exit 1
 fi
 
+# 7. Ask for commit/deployment name
 echo ""
-echo "Preparing GitHub commit..."
+echo "=================================="
 
-git add -A
+if [ "$HAS_CHANGES" = true ]; then
+    echo "Enter your commit name:"
+else
+    echo "No new file changes detected."
+    echo "Enter a label to confirm this pending deployment:"
+fi
 
-git diff --cached --check
+echo "=================================="
 
-if git diff --cached --quiet; then
-    echo "No staged changes to commit."
+while true; do
+    read -r -p "> " COMMIT_MSG
+
+    if [ -n "${COMMIT_MSG//[[:space:]]/}" ]; then
+        break
+    fi
+
+    echo "Please enter a name before continuing."
+done
+
+# 8. Create commit when there are staged changes
+if [ "$HAS_CHANGES" = true ]; then
+    git commit -m "$COMMIT_MSG"
+else
+    echo ""
+    echo "Using existing pending commit(s):"
+    git log origin/main..HEAD --oneline
+fi
+
+# 9. Confirm before pushing
+echo ""
+echo "=================================="
+echo "       READY TO DEPLOY"
+echo "=================================="
+echo "Deployment name:"
+echo "$COMMIT_MSG"
+echo ""
+echo "Commits to push:"
+git log origin/main..HEAD --oneline
+echo ""
+read -r -p "Type YES to push to GitHub: " APPROVAL
+
+if [ "$APPROVAL" != "YES" ]; then
+    echo ""
+    echo "Deployment cancelled. Local changes and commits are preserved."
     exit 0
 fi
 
-COMMIT_MSG="UpTrend update $(date '+%Y-%m-%d %H:%M:%S')"
-
-git commit -m "$COMMIT_MSG"
-
+# 10. Push to GitHub
 echo ""
-echo "Pushing to GitHub..."
+echo "Pushing UpTrend to GitHub..."
 
 git push origin main
 
+# 11. Verify remote received latest commit
+echo ""
+echo "Verifying GitHub deployment..."
+
+git fetch origin main
+
+LOCAL_HEAD=$(git rev-parse HEAD)
+REMOTE_HEAD=$(git rev-parse origin/main)
+
+if [ "$LOCAL_HEAD" != "$REMOTE_HEAD" ]; then
+    echo "ERROR: GitHub verification failed."
+    exit 1
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+    echo "WARNING: Some local changes remain."
+    git status --short
+    exit 1
+fi
+
 echo ""
 echo "=================================="
-echo "   GITHUB PUSH SUCCESSFUL"
+echo "       DEPLOYMENT SUCCESSFUL"
 echo "=================================="
-echo "Vercel automatic deployment triggered."
+echo "Deployment name: $COMMIT_MSG"
+echo "Commit: $LOCAL_HEAD"
+echo "GitHub push: VERIFIED"
+echo "Vercel automatic deployment should now be triggered."
 echo "Check Vercel for deployment status."
+echo "=================================="
