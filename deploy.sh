@@ -49,8 +49,7 @@ fi
 echo ""
 echo "Preparing GitHub commit..."
 
-git add -u
-git add deploy.sh
+git add -A
 
 git diff --cached --check
 
