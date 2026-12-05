@@ -130,6 +130,18 @@ Deno.serve(async (req: Request) => {
       return respond({ error: "Unknown action." }, 400);
     }
 
+    if (action === "list") {
+      const { data: devices, error: listError } = await admin
+        .from("app_lock_credentials")
+        .select("id, device_name, created_at, last_used_at, device_type, backed_up")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false });
+
+      if (listError) throw listError;
+
+      return respond({ success: true, devices: devices ?? [] });
+    }
+
     if (action === "begin") {
       const { data: existing, error: listError } = await admin
         .from("app_lock_credentials")

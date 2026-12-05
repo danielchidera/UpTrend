@@ -46,6 +46,7 @@ const [registeredPasskeys, setRegisteredPasskeys] = useState([]);
 const [appBiometricLoading, setAppBiometricLoading] = useState(false);
 const [appBiometricMessage, setAppBiometricMessage] = useState("");
 const [appBiometricError, setAppBiometricError] = useState("");
+const [appLockDevices, setAppLockDevices] = useState([]);
 
 
 useEffect(() => {
@@ -53,6 +54,43 @@ useEffect(() => {
   const settings = loadAppLock(userId);
   setAppLockSettings(settings);
   setAppLockDelay(String(settings?.backgroundLockDelayMs ?? 30000));
+}, [userId]);
+
+useEffect(() => {
+  let cancelled = false;
+
+  const loadAppLockDevices = async () => {
+    if (!userId) {
+      setAppLockDevices([]);
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "app-lock-register",
+        { body: { action: "list" } }
+      );
+
+      if (error) throw error;
+      if (!data?.success) {
+        throw new Error(data?.error || "Could not load App Lock devices.");
+      }
+
+      if (!cancelled) setAppLockDevices(data.devices || []);
+    } catch (error) {
+      if (!cancelled) {
+        setAppBiometricError(error.message || "Could not load registered devices.");
+      }
+    }
+  };
+
+  loadAppLockDevices();
+  window.addEventListener("uptrend:app-lock-biometric-changed", loadAppLockDevices);
+
+  return () => {
+    cancelled = true;
+    window.removeEventListener("uptrend:app-lock-biometric-changed", loadAppLockDevices);
+  };
 }, [userId]);
 
 useEffect(() => {
@@ -209,6 +247,17 @@ const handleDisableAppLock = async () => {
 
     setAppBiometricMessage(
       "App Lock biometric device registered successfully."
+    );
+    const { data: deviceData, error: deviceError } =
+      await supabase.functions.invoke(
+        "app-lock-register",
+        { body: { action: "list" } }
+      );
+
+    if (deviceError) throw deviceError;
+    setAppLockDevices(deviceData?.devices || []);
+    window.dispatchEvent(
+      new CustomEvent("uptrend:app-lock-biometric-changed")
     );
   } catch (error) {
     setAppBiometricError(
@@ -1357,50 +1406,37 @@ const handleDisableAppLock = async () => {
 
                   <div className="registered-passkeys">
                     <strong className="app-lock-field-label">
-                      Registered devices ({registeredPasskeys.length})
+                      Registered devices ({appLockDevices.length})
                     </strong>
 
-                    {registeredPasskeys.length > 0 ? (
-                      registeredPasskeys.map((passkey) => (
-                        <div
-                          className="registered-passkey-item"
-                          key={passkey.id}
-                        >
+                    {appLockDevices.length > 0 ? (
+                      appLockDevices.map((device) => (
+                        <div className="registered-passkey-item" key={device.id}>
                           <span aria-hidden="true">🔐</span>
                           <div>
-                            <strong>
-                              {passkey.friendly_name || "This device"}
-                            </strong>
+                            <strong>{device.device_name || "This device"}</strong>
                             <small>
-                              Registered:{" "}
-                              {passkey.created_at
-                                ? new Date(passkey.created_at).toLocaleDateString()
+                              Registered: {device.created_at
+                                ? new Date(device.created_at).toLocaleDateString()
                                 : "Date unavailable"}
                             </small>
-
-                            <div className="registered-passkey-actions">
-                              <button
-                                type="button"
-                                onClick={() => handleRenamePasskey(passkey)}
-                                disabled={passkeyLoading}
-                              >
-                                Rename
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePasskey(passkey)}
-                                disabled={passkeyLoading}
-                              >
-                                Remove
-                              </button>
-                            </div>
+                            <small>
+                              {device.device_type === "multiDevice"
+                                ? "Synced passkey"
+                                : "Device-bound credential"}
+                              {device.backed_up ? " · Backed up" : ""}
+                            </small>
+                            {device.last_used_at && (
+                              <small>
+                                Last used: {new Date(device.last_used_at).toLocaleDateString()}
+                              </small>
+                            )}
                           </div>
                         </div>
                       ))
                     ) : (
                       <p className="app-lock-field-hint">
-                        No passkeys registered yet.
+                        No App Lock biometrics registered on this account yet.
                       </p>
                     )}
                   </div>
