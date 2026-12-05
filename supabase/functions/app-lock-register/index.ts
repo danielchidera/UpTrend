@@ -126,7 +126,7 @@ Deno.serve(async (req: Request) => {
 
     const action = body.action;
 
-    if (action !== "begin" && action !== "complete") {
+    if (action !== "begin" && action !== "complete" && action !== "list") {
       return respond({ error: "Unknown action." }, 400);
     }
 
