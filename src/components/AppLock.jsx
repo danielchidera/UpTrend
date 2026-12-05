@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
-  loadAppLock,
-  saveAppLock,
-  createPinRecord,
-  verifyPin,
-  getPinAttemptStatus,
-  recordFailedPinAttempt,
+  authenticateAppLockWithBiometric,
   clearPinAttempts,
+  createPinRecord,
+  getPinAttemptStatus,
+  loadAppLock,
+  recordFailedPinAttempt,
+  saveAppLock,
+  verifyPin,
 } from "../lib/appLock";
 import "./AppLock.css";
 
@@ -15,9 +16,7 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
   const [mode, setMode] = useState("unlock");
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
-  const [status, setStatus] = useState(() =>
-    getPinAttemptStatus(userId)
-  );
+  const [status, setStatus] = useState(() => getPinAttemptStatus(userId));
   const [checking, setChecking] = useState(false);
   const [remaining, setRemaining] = useState(0);
 
@@ -30,7 +29,7 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
       const next = getPinAttemptStatus(userId);
       setStatus(next);
       setRemaining(
-        Math.max(0, Math.ceil((next.lockedUntil - Date.now()) / 1000))
+        Math.max(0, Math.ceil((next.lockedUntil - Date.now()) / 1000)),
       );
     };
 
@@ -66,7 +65,7 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
         setError(
           next.blocked
             ? "Too many incorrect attempts."
-            : "Incorrect PIN. Please try again."
+            : "Incorrect PIN. Please try again.",
         );
         setPin("");
         return;
@@ -81,6 +80,26 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
     }
   }
 
+  async function handleBiometricUnlock() {
+    if (checking) return;
+
+    setChecking(true);
+    setError("");
+
+    try {
+      await authenticateAppLockWithBiometric(supabase);
+      clearPinAttempts(userId);
+      onUnlock();
+    } catch (error) {
+      setError(
+        error?.message ||
+          "Biometric verification failed. You can use your PIN.",
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function verifyRecoveryAccount(event) {
     event.preventDefault();
 
@@ -90,14 +109,17 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
     setError("");
 
     try {
-      const { data, error: authError } =
-        await supabase.auth.signInWithPassword({
+      const { data, error: authError } = await supabase.auth.signInWithPassword(
+        {
           email: userEmail,
           password,
-        });
+        },
+      );
 
       if (authError) {
-        setError("Account verification failed. Check your password and try again.");
+        setError(
+          "Account verification failed. Check your password and try again.",
+        );
         return;
       }
 
@@ -154,11 +176,11 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
 
       localStorage.setItem(
         `uptrend_app_lock_last_active_${userId}`,
-        String(Date.now())
+        String(Date.now()),
       );
 
       localStorage.removeItem(
-        `uptrend_app_lock_background_${userId}`
+        `uptrend_app_lock_background_${userId}`,
       );
 
       onUnlock();
@@ -187,14 +209,23 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
   });
 
   const keypad = [
-    "1", "2", "3", "4", "5", "6",
-    "7", "8", "9", "clear", "0", "back"
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "clear",
+    "0",
+    "back",
   ];
 
   return (
     <div className="app-lock-screen">
       <div className="app-lock-panel">
-
         <div className="app-lock-brand">
           <div className="app-lock-logo">U</div>
           <span>UPTREND</span>
@@ -244,11 +275,10 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
                   className={`app-lock-key ${
                     key === "clear" || key === "back" ? "utility" : ""
                   }`}
-                  disabled={checking || status.blocked}
+                  disabled={checking || (status.blocked && key !== "clear")}
                   onClick={() => {
                     if (key === "clear") {
-                      setPin("");
-                      setError("");
+                      handleBiometricUnlock();
                     } else if (key === "back") {
                       removeDigit();
                     } else {
@@ -256,7 +286,30 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
                     }
                   }}
                 >
-                  {key === "clear" ? "C" : key === "back" ? "⌫" : key}
+                  {key === "clear"
+                    ? (
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="27"
+                        height="27"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 11a2 2 0 0 0-2 2c0 2.5-.5 4.5-1.5 6" />
+                        <path d="M14 13c0 3.5-.5 5.5-1.5 7" />
+                        <path d="M8 13a4 4 0 0 1 8 0c0 2-.2 3.5-.7 5" />
+                        <path d="M6 13a6 6 0 0 1 12 0" />
+                        <path d="M12 3a10 10 0 0 0-10 10" />
+                        <path d="M22 13a10 10 0 0 0-10-10" />
+                      </svg>
+                    )
+                    : key === "back"
+                    ? "⌫"
+                    : key}
                 </button>
               ))}
             </div>
@@ -366,8 +419,9 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
                   pattern="[0-9]{4}"
                   value={newPin}
                   onChange={(event) =>
-                    setNewPin(event.target.value.replace(/\D/g, "").slice(0, 4))
-                  }
+                    setNewPin(
+                      event.target.value.replace(/\D/g, "").slice(0, 4),
+                    )}
                   placeholder="Enter new PIN"
                   autoComplete="new-password"
                   required
@@ -383,8 +437,9 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
                   pattern="[0-9]{4}"
                   value={confirmPin}
                   onChange={(event) =>
-                    setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 4))
-                  }
+                    setConfirmPin(
+                      event.target.value.replace(/\D/g, "").slice(0, 4),
+                    )}
                   placeholder="Confirm new PIN"
                   autoComplete="new-password"
                   required
@@ -396,18 +451,15 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
               <button
                 type="submit"
                 className="app-lock-unlock"
-                disabled={
-                  newPin.length !== 4 ||
+                disabled={newPin.length !== 4 ||
                   confirmPin.length !== 4 ||
-                  checking
-                }
+                  checking}
               >
                 {checking ? "Saving..." : "Save New PIN"}
               </button>
             </form>
           </>
         )}
-
       </div>
     </div>
   );

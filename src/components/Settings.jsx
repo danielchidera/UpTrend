@@ -9,6 +9,7 @@ import {
   loadAppLock,
   verifyPin,
   removeAppLock,
+  registerAppLockDevice,
 } from "../lib/appLock";
 
 function Settings({ subscription, onLogout, userId }) {
@@ -42,7 +43,9 @@ const [passkeyLoading, setPasskeyLoading] = useState(false);
 const [passkeyMessage, setPasskeyMessage] = useState("");
 const [passkeyError, setPasskeyError] = useState("");
 const [registeredPasskeys, setRegisteredPasskeys] = useState([]);
-
+const [appBiometricLoading, setAppBiometricLoading] = useState(false);
+const [appBiometricMessage, setAppBiometricMessage] = useState("");
+const [appBiometricError, setAppBiometricError] = useState("");
 
 
 useEffect(() => {
@@ -189,6 +192,32 @@ const handleDisableAppLock = async () => {
   }
 };
 
+
+  const handleRegisterAppBiometric = async () => {
+  setAppBiometricError("");
+  setAppBiometricMessage("");
+
+  if (!userId) {
+    setAppBiometricError("Please sign in again.");
+    return;
+  }
+
+  try {
+    setAppBiometricLoading(true);
+
+    await registerAppLockDevice(supabase, "UpTrend App Lock Device");
+
+    setAppBiometricMessage(
+      "App Lock biometric device registered successfully."
+    );
+  } catch (error) {
+    setAppBiometricError(
+      error.message || "Could not register this device."
+    );
+  } finally {
+    setAppBiometricLoading(false);
+  }
+};
 
   const handleRegisterPasskey = async () => {
   setPasskeyError("");
@@ -1304,25 +1333,27 @@ const handleDisableAppLock = async () => {
                   </p>
 
                   <button
-                    type="button"
-                    className="app-lock-primary-button"
-                    onClick={handleRegisterPasskey}
-                    disabled={passkeyLoading}
-                  >
-                    {passkeyLoading ? "Registering..." : "Register a Passkey"}
-                  </button>
+  type="button"
+  className="app-lock-primary-button"
+  onClick={handleRegisterAppBiometric}
+  disabled={appBiometricLoading || !appLockSettings?.enabled}
+>
+  {appBiometricLoading
+    ? "Registering..."
+    : "Register App Lock Biometrics"}
+</button>
 
-                  {passkeyError && (
-                    <p className="app-lock-feedback app-lock-feedback-error">
-                      {passkeyError}
-                    </p>
-                  )}
+                  {appBiometricError && (
+  <p className="app-lock-feedback app-lock-feedback-error">
+    {appBiometricError}
+  </p>
+)}
 
-                  {passkeyMessage && (
-                    <p className="app-lock-feedback app-lock-feedback-success">
-                      {passkeyMessage}
-                    </p>
-                  )}
+{appBiometricMessage && (
+  <p className="app-lock-feedback app-lock-feedback-success">
+    {appBiometricMessage}
+  </p>
+)}
 
                   <div className="registered-passkeys">
                     <strong className="app-lock-field-label">
