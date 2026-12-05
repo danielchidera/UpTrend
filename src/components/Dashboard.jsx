@@ -2037,10 +2037,15 @@ const selectedCashDebtPayments =
 
   useEffect(() => {
     const element = lineChartScrollRef.current;
-    if (element) {
+
+    if (!element) return;
+
+    const frame = requestAnimationFrame(() => {
       element.scrollLeft = element.scrollWidth;
-    }
-  }, [chartData.length]);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [chartData]);
 
   const saveOpeningBalance =
     async (event) => {

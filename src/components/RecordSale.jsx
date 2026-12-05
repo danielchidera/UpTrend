@@ -43,6 +43,10 @@ function RecordSale({
   const [customers, setCustomers] = useState([]);
   const [financeTransactions, setFinanceTransactions] =
     useState([]);
+  const [usedFinanceTransactionIds, setUsedFinanceTransactionIds] =
+    useState([]);
+  const [financeLinksLoaded, setFinanceLinksLoaded] =
+    useState(false);
 
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState("");
@@ -137,22 +141,32 @@ function RecordSale({
   const formatMoney = (value) =>
     `₦${Number(value || 0).toLocaleString()}`;
 
-  const availableTransfers = useMemo(() => {
-    if (!sellingPrice) {
-      return [];
+  const usedFinanceTransactionIdSet = useMemo(
+    () => new Set(usedFinanceTransactionIds),
+    [usedFinanceTransactionIds]
+  );
+
+  const isTransferAvailable = (transaction) => {
+    if (!transaction) return false;
+
+    if (
+      isEditing &&
+      transaction.id === editingSale?.financeTransactionId
+    ) {
+      return true;
     }
 
-    return financeTransactions.filter(
-      (transaction) =>
-        Number(transaction.amount) === sellingPrice &&
-        !transaction.metadata?.sale_id &&
-        !transaction.metadata?.linked_record_id &&
-        !transaction.metadata?.linked_record
+    const metadata = transaction.metadata || {};
+
+    return (
+      financeLinksLoaded &&
+      !usedFinanceTransactionIdSet.has(transaction.id) &&
+      !metadata.sale_id &&
+      !metadata.linked_sale_id &&
+      !metadata.linked_record_id &&
+      !metadata.linked_record
     );
-  }, [
-    financeTransactions,
-    sellingPrice,
-  ]);
+  };
 
   const selectedTransfer = financeTransactions.find(
     (transaction) =>
@@ -209,6 +223,9 @@ function RecordSale({
               getCachedRecords("financeTransactions", user.id),
             ]);
 
+          setFinanceLinksLoaded(false);
+          setUsedFinanceTransactionIds([]);
+
           if (!mounted) return;
 
           setProducts(
@@ -262,6 +279,14 @@ function RecordSale({
           productsResult,
           customersResult,
           financeTransactionsResult,
+          salesLinksResult,
+          salePaymentLinksResult,
+          expenseLinksResult,
+          expenseAccountingLinksResult,
+          supplierAccountLinksResult,
+          supplierPaymentLinksResult,
+          supplierBatchLinksResult,
+          refundLinksResult,
         ] = await Promise.all([
           supabase
             .from("products")
@@ -289,6 +314,55 @@ function RecordSale({
             .order("created_at", {
               ascending: false,
             }),
+
+          supabase
+            .from("sales")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_sale_payments")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("expenses")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_expense_accounting_entries")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .eq("is_deleted", false)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_supplier_account_transactions")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_supplier_payments")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_supplier_purchase_batches")
+            .select("finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("finance_transaction_id", "is", null),
+
+          supabase
+            .from("uptrend_sale_returns")
+            .select("refund_finance_transaction_id")
+            .eq("user_id", user.id)
+            .not("refund_finance_transaction_id", "is", null),
         ]);
 
         if (productsResult.error) {
@@ -302,6 +376,52 @@ function RecordSale({
         if (financeTransactionsResult.error) {
           throw financeTransactionsResult.error;
         }
+
+        const linkQueryResults = [
+          salesLinksResult,
+          salePaymentLinksResult,
+          expenseLinksResult,
+          expenseAccountingLinksResult,
+          supplierAccountLinksResult,
+          supplierPaymentLinksResult,
+          supplierBatchLinksResult,
+          refundLinksResult,
+        ];
+
+        const failedLinkQuery = linkQueryResults.find(
+          (result) => result.error
+        );
+
+        if (failedLinkQuery) {
+          throw failedLinkQuery.error;
+        }
+
+        const usedTransactionIds = [
+          ...(salesLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(salePaymentLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(expenseLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(expenseAccountingLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(supplierAccountLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(supplierPaymentLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(supplierBatchLinksResult.data || []).map(
+            (item) => item.finance_transaction_id
+          ),
+          ...(refundLinksResult.data || []).map(
+            (item) => item.refund_finance_transaction_id
+          ),
+        ].filter(Boolean);
 
         if (!mounted) {
           return;
@@ -346,6 +466,8 @@ function RecordSale({
         );
 
         setCustomers(customersResult.data || []);
+        setUsedFinanceTransactionIds(usedTransactionIds);
+        setFinanceLinksLoaded(true);
 
         setFinanceTransactions(
           (financeTransactionsResult.data || []).map(
@@ -597,6 +719,10 @@ function RecordSale({
           return "The selected bank transaction could not be found.";
         }
 
+        if (!isTransferAvailable(selectedTransfer)) {
+          return "This bank transaction has already been linked to another record. Please select an unused transaction.";
+        }
+
         if (
           selectedTransfer.type !== "credit" ||
           selectedTransfer.status !== "completed"
@@ -647,6 +773,10 @@ function RecordSale({
 
       if (!selectedTransfer) {
         return "The selected bank transaction could not be found.";
+      }
+
+      if (!isTransferAvailable(selectedTransfer)) {
+        return "This bank transaction has already been linked to another record. Please select an unused transaction.";
       }
 
       if (
@@ -1583,9 +1713,7 @@ function RecordSale({
                                     Number(transaction.amount) -
                                       Number(transferAmount)
                                   ) < 0.01 &&
-                                  !transaction.metadata?.sale_id &&
-                                  !transaction.metadata?.linked_record_id &&
-                                  !transaction.metadata?.linked_record
+                                  isTransferAvailable(transaction)
                               )
                               .map((transaction) => (
                                 <option
@@ -1621,7 +1749,8 @@ function RecordSale({
                             Math.abs(
                               Number(transaction.amount) -
                                 Number(transferAmount)
-                            ) < 0.01
+                            ) < 0.01 &&
+                            isTransferAvailable(transaction)
                         ).length === 0 && (
                           <small className="transfer-empty">
                             No completed bank transaction matches the
@@ -1695,11 +1824,9 @@ function RecordSale({
                               (transaction) =>
                                 Math.abs(
                                   Number(transaction.amount) -
-                                    sellingPrice
+                                    Number(transferAmount)
                                 ) < 0.01 &&
-                                !transaction.metadata?.sale_id &&
-                                !transaction.metadata?.linked_record_id &&
-                                !transaction.metadata?.linked_record
+                                isTransferAvailable(transaction)
                             )
                             .map((transaction) => (
                               <option
