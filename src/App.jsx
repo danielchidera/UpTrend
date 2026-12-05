@@ -210,6 +210,7 @@ function AppContent() {
   const [supabaseUser, setSupabaseUser] = useState(null);
   const [appLocked, setAppLocked] = useState(false);
   const [welcomePopup, setWelcomePopup] = useState(null);
+  const appLockBootUserRef = useRef(null);
 
 
 
@@ -226,8 +227,17 @@ useEffect(() => {
   let settings = loadAppLock(userId);
 
   if (!settings?.enabled) {
+    appLockBootUserRef.current = null;
     setAppLocked(false);
     return;
+  }
+
+  // Lock immediately whenever an authenticated user opens
+  // or refreshes UpTrend. The ref prevents relocking after
+  // successful authentication during the same page session.
+  if (appLockBootUserRef.current !== userId) {
+    appLockBootUserRef.current = userId;
+    setAppLocked(true);
   }
 
   const storageKey = `uptrend_app_lock_last_active_${userId}`;

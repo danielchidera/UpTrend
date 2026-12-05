@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
   authenticateAppLockWithBiometric,
@@ -13,7 +13,7 @@ import {
 import "./AppLock.css";
 
 export default function AppLock({ userId, userEmail, onUnlock }) {
-  const [mode, setMode] = useState("unlock");
+  const [mode, setMode] = useState("biometric");
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState(() => getPinAttemptStatus(userId));
@@ -91,14 +91,27 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
       clearPinAttempts(userId);
       onUnlock();
     } catch (error) {
+      setMode("unlock");
       setError(
-        error?.message ||
-          "Biometric verification failed. You can use your PIN.",
+        error?.name === "NotAllowedError"
+          ? "Fingerprint authentication was cancelled or unavailable. Enter your PIN or try again."
+          : error?.message ||
+            "Biometric verification failed. Please use your PIN.",
       );
     } finally {
       setChecking(false);
     }
   }
+
+
+  const biometricAttemptStarted = useRef(false);
+
+  useEffect(() => {
+    if (mode !== "biometric" || biometricAttemptStarted.current) return;
+
+    biometricAttemptStarted.current = true;
+    handleBiometricUnlock();
+  }, [mode, userId]);
 
   async function verifyRecoveryAccount(event) {
     event.preventDefault();
@@ -231,6 +244,64 @@ export default function AppLock({ userId, userEmail, onUnlock }) {
           <span>UPTREND</span>
           <small>YOUR BUSINESS. IN CONTROL.</small>
         </div>
+
+        {mode === "biometric" && (
+          <>
+            <div className="app-lock-icon" style={{ color: "#22c55e" }}>
+              <svg
+                viewBox="0 0 24 24"
+                width="58"
+                height="58"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 11a2 2 0 0 0-2 2c0 2.5-.5 4.5-1.5 6" />
+                <path d="M14 13c0 3.5-.5 5.5-1.5 7" />
+                <path d="M8 13a4 4 0 0 1 8 0c0 2-.2 3.5-.7 5" />
+                <path d="M6 13a6 6 0 0 1 12 0" />
+                <path d="M12 3a10 10 0 0 0-10 10" />
+                <path d="M22 13a10 10 0 0 0-10-10" />
+              </svg>
+            </div>
+
+            <h1>Welcome back</h1>
+            <p className="app-lock-description">
+              Unlock UpTrend with your fingerprint.
+            </p>
+
+            <p className="app-lock-description">
+              {checking
+                ? "Waiting for biometric verification..."
+                : "Verify your identity to continue."}
+            </p>
+
+            {error && <div className="app-lock-error">{error}</div>}
+
+            <button
+              type="button"
+              className="app-lock-unlock"
+              onClick={handleBiometricUnlock}
+              disabled={checking}
+            >
+              {checking ? "Verifying..." : "Try fingerprint again"}
+            </button>
+
+            <button
+              type="button"
+              className="app-lock-recovery-link"
+              onClick={() => {
+                setMode("unlock");
+                setError("");
+              }}
+            >
+              Use PIN instead
+            </button>
+          </>
+        )}
 
         {mode === "unlock" && (
           <>
