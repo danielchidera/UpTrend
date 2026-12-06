@@ -70,7 +70,23 @@ const CACHE_TABLES = [
   "financeTransactions",
 ];
 
-export async function saveCachedRecords(tableName, userId, records) {
+
+const BRANCH_SCOPED_CACHE_TABLES = new Set([
+  "products",
+  "expenses",
+  "expenseDebits",
+  "recurringExpenses",
+  "inventoryActivity",
+  "sales",
+  "financeTransactions",
+]);
+
+export async function saveCachedRecords(
+  tableName,
+  userId,
+  records,
+  branchId = null
+) {
   if (!CACHE_TABLES.includes(tableName)) {
     throw new Error(`Caching is not enabled for ${tableName}.`);
   }
@@ -83,17 +99,39 @@ export async function saveCachedRecords(tableName, userId, records) {
     throw new Error("Cached records must be an array.");
   }
 
+  const branchScoped = BRANCH_SCOPED_CACHE_TABLES.has(tableName);
+
   await db.open();
 
   const table = db.table(tableName);
 
-  const userRecords = records.map((record) => ({
+  let userRecords = records.map((record) => ({
     ...record,
     user_id: userId,
+    ...(branchScoped && branchId ? { branch_id: branchId } : {}),
   }));
 
+  if (branchScoped) {
+    userRecords = userRecords.filter((record) =>
+      branchId
+        ? record.branch_id === branchId
+        : !record.branch_id
+    );
+  }
+
   await db.transaction("rw", table, async () => {
-    await table.where("user_id").equals(userId).delete();
+    await table
+      .toCollection()
+      .filter((record) => {
+        if (record.user_id !== userId) return false;
+
+        if (!branchScoped) return true;
+
+        return branchId
+          ? record.branch_id === branchId
+          : !record.branch_id;
+      })
+      .delete();
 
     if (userRecords.length > 0) {
       await table.bulkPut(userRecords);
@@ -103,21 +141,33 @@ export async function saveCachedRecords(tableName, userId, records) {
   return userRecords.length;
 }
 
-export async function getCachedRecords(tableName, userId) {
+export async function getCachedRecords(
+  tableName,
+  userId,
+  branchId = null
+) {
   if (!CACHE_TABLES.includes(tableName)) {
     throw new Error(`Caching is not enabled for ${tableName}.`);
   }
 
-  if (!userId) {
-    return [];
-  }
+  if (!userId) return [];
 
   await db.open();
 
-  return db.table(tableName)
+  const records = await db.table(tableName)
     .where("user_id")
     .equals(userId)
     .toArray();
+
+  if (!BRANCH_SCOPED_CACHE_TABLES.has(tableName)) {
+    return records;
+  }
+
+  return records.filter((record) =>
+    branchId
+      ? record.branch_id === branchId
+      : !record.branch_id
+  );
 }
 
 export async function testLocalDatabase() {
@@ -152,7 +202,12 @@ export async function runLocalDatabaseTest() {
 }
 
 
-export async function saveDashboardSnapshot(userId, snapshot) {
+
+export async function saveDashboardSnapshot(
+  userId,
+  snapshot,
+  branchId = null
+) {
   if (!userId) {
     throw new Error("A user ID is required to save the Dashboard.");
   }
@@ -163,11 +218,14 @@ export async function saveDashboardSnapshot(userId, snapshot) {
 
   await db.open();
 
-  const key = `dashboard:${userId}`;
+  const key = branchId
+    ? `dashboard:${userId}:${branchId}`
+    : `dashboard:${userId}`;
 
   await db.syncMeta.put({
     key,
     user_id: userId,
+    branch_id: branchId,
     snapshot,
     updated_at: new Date().toISOString(),
   });
@@ -175,14 +233,25 @@ export async function saveDashboardSnapshot(userId, snapshot) {
   return true;
 }
 
-export async function getDashboardSnapshot(userId) {
+export async function getDashboardSnapshot(
+  userId,
+  branchId = null
+) {
   if (!userId) return null;
 
   await db.open();
 
-  const saved = await db.syncMeta.get(`dashboard:${userId}`);
+  const key = branchId
+    ? `dashboard:${userId}:${branchId}`
+    : `dashboard:${userId}`;
+
+  const saved = await db.syncMeta.get(key);
 
   if (!saved || saved.user_id !== userId) {
+    return null;
+  }
+
+  if ((saved.branch_id || null) !== branchId) {
     return null;
   }
 

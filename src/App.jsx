@@ -208,11 +208,115 @@ function AppContent() {
 
   const [authLoading, setAuthLoading] = useState(true);
   const [supabaseUser, setSupabaseUser] = useState(null);
+
+  // Multi-branch state
+  const [branches, setBranches] = useState([]);
+  const [selectedBranchId, setSelectedBranchId] = useState("");
+  const [branchLoading, setBranchLoading] = useState(false);
+
   const [appLocked, setAppLocked] = useState(false);
   const [welcomePopup, setWelcomePopup] = useState(null);
   const appLockBootUserRef = useRef(null);
 
+  /* =========================================================
+     LOAD USER BRANCHES
+  ========================================================= */
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadBranches = async () => {
+      const userId = supabaseUser?.id;
+
+      if (!userId) {
+        setBranches([]);
+        setSelectedBranchId("");
+        setBranchLoading(false);
+        return;
+      }
+
+      setBranches([]);
+      setSelectedBranchId("");
+      setBranchLoading(true);
+
+      try {
+        const { data, error } = await supabase
+          .from("uptrend_branches")
+          .select("id,user_id,name,code,is_default,is_active")
+          .eq("user_id", userId)
+          .eq("is_active", true)
+          .order("is_default", { ascending: false })
+          .order("name", { ascending: true });
+
+        if (error) throw error;
+
+        if (cancelled) return;
+
+        const loadedBranches = data || [];
+
+        setBranches(loadedBranches);
+
+        let savedBranchId = "";
+
+        try {
+          savedBranchId = window.localStorage.getItem(
+            `uptrend_selected_branch_${userId}`
+          ) || "";
+        } catch {
+          savedBranchId = "";
+        }
+
+        const savedBranch = loadedBranches.find(
+          (branch) => branch.id === savedBranchId
+        );
+
+        const defaultBranch = loadedBranches.find(
+          (branch) => branch.is_default
+        );
+
+        const nextBranch =
+          savedBranch ||
+          defaultBranch ||
+          loadedBranches[0];
+
+        setSelectedBranchId(nextBranch?.id || "");
+      } catch (error) {
+        console.error("Failed to load branches:", error);
+
+        if (!cancelled) {
+          setBranches([]);
+          setSelectedBranchId("");
+        }
+      } finally {
+        if (!cancelled) {
+          setBranchLoading(false);
+        }
+      }
+    };
+
+    loadBranches();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseUser?.id]);
+
+  /* =========================================================
+     REMEMBER SELECTED BRANCH
+  ========================================================= */
+
+  useEffect(() => {
+    if (!supabaseUser?.id || !selectedBranchId) return;
+
+    try {
+      window.localStorage.setItem(
+        `uptrend_selected_branch_${supabaseUser.id}`,
+        selectedBranchId
+      );
+    } catch {
+      // Branch selection still works for this session.
+    }
+  }, [supabaseUser?.id, selectedBranchId]);
 
   const APP_LOCK_TIMEOUT = 30 * 60 * 1000;
 
@@ -1769,13 +1873,18 @@ const handlePaystackPayment = async () => {
       case "dashboard":
         return (
           <Dashboard
-            onRecordSale={handleRecordSale}
-            onRecordExpense={handleRecordExpense}
-            onRecordSupplierPurchase={handleRecordSupplierPurchase}
-            onAddProduct={handleAddProduct}
-            onViewReports={goToReports}
-            subscription={subscription}
-            onUpgrade={handleUpgrade}
+  onRecordSale={handleRecordSale}
+  onRecordExpense={handleRecordExpense}
+  onRecordSupplierPurchase={handleRecordSupplierPurchase}
+  onAddProduct={handleAddProduct}
+  onViewReports={goToReports}
+  subscription={subscription}
+  onUpgrade={handleUpgrade}
+  branchId={selectedBranchId}
+            branches={branches}
+            selectedBranchId={selectedBranchId}
+            onBranchChange={setSelectedBranchId}
+            branchLoading={branchLoading}
           />
         );
 
@@ -1822,10 +1931,11 @@ const handlePaystackPayment = async () => {
       case "products":
         return (
           <Products
-            onOpenSupplier={openSupplierProfile}
-            subscription={subscription}
-            onUpgrade={handleUpgrade}
-          />
+  onOpenSupplier={openSupplierProfile}
+  subscription={subscription}
+  onUpgrade={handleUpgrade}
+  branchId={selectedBranchId}
+/>
         );
 
       case "business-insights":

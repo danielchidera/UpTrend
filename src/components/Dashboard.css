@@ -6452,3 +6452,112 @@ html[data-theme="light"] .dashboard-panel:hover {
 .quick-section {
   display: none !important;
 }
+
+
+/* =========================================================
+   DASHBOARD ACTIVE BRANCH SELECTOR
+========================================================= */
+
+.dashboard-welcome-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  margin-bottom: 22px;
+}
+
+.dashboard-welcome-row .dashboard-welcome {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-branch-control {
+  flex: 0 0 190px;
+  width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 5px;
+}
+
+.dashboard-branch-label {
+  color: #d9b86c;
+  font-size: 9px;
+  font-weight: 850;
+  letter-spacing: 1.3px;
+}
+
+.dashboard-branch-select {
+  width: 100%;
+  min-width: 0;
+  height: 43px;
+  padding: 0 12px;
+  border: 1px solid rgba(98, 216, 149, 0.55);
+  border-radius: 12px;
+  background: rgba(5, 25, 16, 0.92);
+  color: #f4f7f5;
+  font-size: 12px;
+  font-weight: 750;
+  outline: none;
+  cursor: pointer;
+}
+
+.dashboard-branch-select:focus {
+  border-color: #62d895;
+  box-shadow: 0 0 0 3px rgba(98, 216, 149, 0.12);
+}
+
+.dashboard-branch-select:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+html[data-theme="light"] .dashboard-branch-select {
+  background: #ffffff;
+  color: #17221c;
+  border-color: rgba(22, 42, 31, 0.2);
+}
+
+@media (max-width: 700px) {
+  .dashboard-welcome-row {
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .dashboard-branch-control {
+    flex-basis: 135px;
+    width: 135px;
+  }
+
+  .dashboard-branch-select {
+    height: 39px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+
+  .dashboard-branch-label {
+    font-size: 8px;
+  }
+}
+
+@media (max-width: 390px) {
+  .dashboard-welcome-row {
+    gap: 8px;
+  }
+
+  .dashboard-branch-control {
+    flex-basis: 112px;
+    width: 112px;
+  }
+
+  .dashboard-branch-select {
+    font-size: 9px;
+    padding: 0 5px;
+  }
+
+  .dashboard-branch-label {
+    font-size: 7px;
+    letter-spacing: 0.7px;
+  }
+}

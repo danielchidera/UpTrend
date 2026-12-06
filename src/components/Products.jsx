@@ -8,7 +8,7 @@ import {
   getCachedRecords,
 } from "../lib/localDb";
 
-function Products({ onOpenSupplier, subscription, onUpgrade }) {
+function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
   const [products, setProducts] = useState([]);
   const [activity, setActivity] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -80,9 +80,15 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         return;
       }
 
+      if (!branchId) {
+        setProducts([]);
+        setSuppliers([]);
+        return;
+      }
+
       if (!navigator.onLine) {
         const [cachedProducts, cachedSuppliers] = await Promise.all([
-          getCachedRecords("products", user.id),
+          getCachedRecords("products", user.id, branchId),
           getCachedRecords("suppliers", user.id),
         ]);
 
@@ -107,6 +113,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
           .from("products")
           .select("id, name, cost_price, stock, low_stock_at, supplier_id, last_purchase_date, updated_at")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", { ascending: true }),
 
         supabase
@@ -120,7 +127,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
       if (suppliersResult.error) throw suppliersResult.error;
 
       await Promise.all([
-        saveCachedRecords("products", user.id, productsResult.data || []),
+        saveCachedRecords("products", user.id, productsResult.data || [], branchId),
         saveCachedRecords("suppliers", user.id, suppliersResult.data || []),
       ]);
 
@@ -146,7 +153,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         if (!user) throw loadError;
 
         const [cachedProducts, cachedSuppliers] = await Promise.all([
-          getCachedRecords("products", user.id),
+          getCachedRecords("products", user.id, branchId),
           getCachedRecords("suppliers", user.id),
         ]);
 
@@ -188,8 +195,13 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         return;
       }
 
+      if (!branchId) {
+        setActivity([]);
+        return;
+      }
+
       if (!navigator.onLine) {
-        const cachedActivity = await getCachedRecords("inventoryActivity", user.id);
+        const cachedActivity = await getCachedRecords("inventoryActivity", user.id, branchId);
 
         setActivity(
           cachedActivity
@@ -205,13 +217,14 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         .from("uptrend_inventory_activity")
         .select("*")
         .eq("user_id", user.id)
+        .eq("branch_id", branchId)
         .order("created_at", { ascending: false })
         .order("occurred_at", { ascending: false })
         .limit(isBusiness ? 500 : 100);
 
       if (activityError) throw activityError;
 
-      await saveCachedRecords("inventoryActivity", user.id, data || []);
+      await saveCachedRecords("inventoryActivity", user.id, data || [], branchId);
       setActivity(data || []);
     } catch (activityError) {
       console.error("Inventory activity load error:", activityError);
@@ -221,7 +234,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         const user = session?.user;
 
         if (user) {
-          const cachedActivity = await getCachedRecords("inventoryActivity", user.id);
+          const cachedActivity = await getCachedRecords("inventoryActivity", user.id, branchId);
 
           setActivity(
             cachedActivity
@@ -300,7 +313,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade }) {
         supabase.removeChannel(channel);
       }
     };
-  }, [isBusiness]);
+  }, [isBusiness, branchId]);
 
   const supplierMap = useMemo(() => {
     return suppliers.reduce((map, supplier) => {

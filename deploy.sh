@@ -34,12 +34,71 @@ fi
 # 3. Stage everything
 git add -A
 
+# 4. Automatically remove trailing whitespace from staged text files
+echo ""
+echo "Checking and fixing trailing whitespace..."
+
+python - <<'CLEANUP'
+import os
+import re
+import subprocess
+from pathlib import Path
+
+result = subprocess.run(
+    ["git", "diff", "--cached", "--name-only", "-z"],
+    capture_output=True,
+    check=True
+)
+
+fixed = []
+
+for raw in result.stdout.split(b"\0"):
+    if not raw:
+        continue
+
+    path = Path(os.fsdecode(raw))
+
+    if not path.is_file() or path.is_symlink():
+        continue
+
+    data = path.read_bytes()
+
+    if b"\0" in data:
+        continue
+
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError:
+        continue
+
+    cleaned = re.sub(r"[ \t]+(?=\r?$)", "", content, flags=re.MULTILINE)
+
+    if cleaned != content:
+        path.write_bytes(cleaned.encode("utf-8"))
+        fixed.append(str(path))
+
+for name in fixed:
+    print("Fixed:", name)
+
+if not fixed:
+    print("No trailing whitespace found.")
+CLEANUP
+
+# Stage cleaned files again
+git add -A
+
 echo ""
 echo "Changes detected:"
 git status --short
 
-# 4. Check staged changes
+# 5. Verify whitespace checks
+echo ""
+echo "Verifying whitespace..."
+
 git diff --cached --check
+git diff --check
+
+echo "Whitespace check passed."
 
 HAS_CHANGES=false
 

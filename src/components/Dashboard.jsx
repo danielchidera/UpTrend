@@ -26,6 +26,11 @@ function Dashboard({
   onAddProduct,
   subscription,
   onUpgrade,
+  branchId,
+  branches = [],
+  selectedBranchId = "",
+  onBranchChange,
+  branchLoading = false,
 }) {
   const isBusiness = isBusinessSubscriptionActive(subscription);
   const [sales, setSales] = useState([]);
@@ -69,6 +74,22 @@ function Dashboard({
   const lineChartScrollRef = useRef(null);
   const barChartScrollRef = useRef(null);
   const loadData = async () => {
+    if (!branchId) {
+      setSales([]);
+      setProducts([]);
+      setExpenses([]);
+      setSalePayments([]);
+      setSupplierPayments([]);
+      setSaleReturns([]);
+      setCustomerDebts([]);
+      setCustomerDebtPayments([]);
+      setFinanceTransactions([]);
+      setInventoryActivity([]);
+      setBankOpeningBalance(0);
+      setLoading(false);
+      return;
+    }
+
     try {
       setError("");
 
@@ -111,7 +132,7 @@ function Dashboard({
       }
 
       if (!navigator.onLine) {
-        const snapshot = await getDashboardSnapshot(user.id);
+        const snapshot = await getDashboardSnapshot(user.id, branchId);
 
         if (!snapshot) {
           throw new Error(
@@ -169,6 +190,7 @@ function Dashboard({
           .from("sales")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("sale_date", {
             ascending: false,
           })
@@ -180,6 +202,7 @@ function Dashboard({
           .from("products")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", {
             ascending: true,
           }),
@@ -188,6 +211,7 @@ function Dashboard({
           .from("expenses")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("expense_date", {
             ascending: false,
           })
@@ -206,21 +230,24 @@ function Dashboard({
           .select(
             "sale_id,amount,payment_method,finance_transaction_id,created_at"
           )
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase
           .from("uptrend_supplier_payments")
           .select(
             "purchase_id,amount,payment_method,finance_transaction_id,payment_date,created_at"
           )
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase
           .from("uptrend_sale_returns")
           .select(
             "sale_id,quantity,refund_amount,refund_method,refund_finance_transaction_id,return_date"
           )
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase
           .from("uptrend_inventory_activity")
@@ -228,6 +255,7 @@ function Dashboard({
             "id,product_id,product_name,direction,quantity,unit_cost,total_cost,sale_value,stock_before,stock_after,occurred_at,created_at"
           )
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("occurred_at", {
             ascending: true,
           }),
@@ -236,6 +264,7 @@ function Dashboard({
           .from("uptrend_credit_debts")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("created_at", {
             ascending: false,
           }),
@@ -244,6 +273,7 @@ function Dashboard({
           .from("uptrend_credit_debt_payments")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("payment_date", {
             ascending: true,
           })
@@ -260,15 +290,17 @@ function Dashboard({
           }),
 
         supabase.rpc(
-          "get_or_create_uptrend_finance_account"
+          "get_or_create_uptrend_finance_account",
+          { p_branch_id: branchId }
         ),
 
         supabase
           .from("uptrend_finance_transactions")
           .select(
-            "id,type,amount,status,category,description,reference,created_at"
+            "id,type,amount,status,category,metadata,description,reference,created_at"
           )
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("created_at", {
             ascending: false,
           }),
@@ -534,6 +566,7 @@ function Dashboard({
             ),
             status: transaction.status,
             category: transaction.category,
+            metadata: transaction.metadata || {},
             description: transaction.description,
             reference: transaction.reference,
             createdAt: transaction.created_at,
@@ -629,7 +662,7 @@ function Dashboard({
           openingBalance,
           openingCashSet: financeResult.data !== null,
           bankOpeningBalance: Number(account?.opening_balance || 0),
-        });
+        }, branchId);
       } catch (cacheError) {
         console.warn("Dashboard snapshot could not be saved:", cacheError);
       }
@@ -648,7 +681,8 @@ function Dashboard({
 
         if (session?.user) {
           const snapshot = await getDashboardSnapshot(
-            session.user.id
+            session.user.id,
+            branchId
           );
 
           if (snapshot) {
@@ -733,7 +767,7 @@ function Dashboard({
         refresh
       );
     };
-  }, []);
+  }, [branchId]);
 
 
   const returnsBySale = useMemo(() => {
@@ -1457,6 +1491,19 @@ const selectedCashDebtPayments =
             transaction.type === "credit" &&
             isOnOrBeforeSelectedDate(
               transaction.createdAt
+            ) &&
+            !(
+              String(transaction.category || "").toLowerCase() === "sales" &&
+              String(transaction.metadata?.source || "").toLowerCase() === "manual" &&
+              String(transaction.metadata?.entry_type || "").toLowerCase() === "bookkeeping" &&
+              !transaction.metadata?.sale_id &&
+              !transaction.metadata?.linked_sale_id &&
+              !transaction.metadata?.linked_record_id &&
+              !transaction.metadata?.linked_record &&
+              !salePayments.some(
+                (payment) =>
+                  payment.financeTransactionId === transaction.id
+              )
             )
         )
         .reduce(
@@ -2194,9 +2241,44 @@ const selectedCashDebtPayments =
 
         <div className="dashboard-hero-copy">
 
-          <div className="dashboard-welcome">
-            <h2>Welcome back, {userFirstName} 👋</h2>
-            <p>It's good to have you here. Let's keep your business moving forward.</p>
+          <div className="dashboard-welcome-row">
+
+            <div className="dashboard-welcome">
+              <h2>Welcome back, {userFirstName} 👋</h2>
+              <p>It's good to have you here. Let's keep your business moving forward.</p>
+            </div>
+
+            <div className="dashboard-branch-control">
+              <span className="dashboard-branch-label">
+                ACTIVE BRANCH
+              </span>
+
+              <select
+                className="dashboard-branch-select"
+                aria-label="Select active branch"
+                value={selectedBranchId || branchId || ""}
+                disabled={branchLoading || branches.length === 0}
+                onChange={(event) =>
+                  onBranchChange?.(event.target.value)
+                }
+              >
+                {branchLoading && (
+                  <option value="">Loading branches...</option>
+                )}
+
+                {!branchLoading && branches.length === 0 && (
+                  <option value="">No branches available</option>
+                )}
+
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                    {branch.is_default ? " (Default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
           </div>
 
           <span className="eyebrow">

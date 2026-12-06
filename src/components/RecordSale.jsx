@@ -47,6 +47,10 @@ function RecordSale({
     useState([]);
   const [financeLinksLoaded, setFinanceLinksLoaded] =
     useState(false);
+const [editingPaymentsLoaded, setEditingPaymentsLoaded] =
+  useState(!editingSale);
+
+const [savingSale, setSavingSale] = useState(false);
 
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState("");
@@ -377,6 +381,71 @@ function RecordSale({
           throw financeTransactionsResult.error;
         }
 
+        let editingPaymentsResult = { data: [], error: null };
+        let editingDebtResult = { data: null, error: null };
+
+        if (editingSale?.id) {
+          [editingPaymentsResult, editingDebtResult] = await Promise.all([
+            supabase
+              .from("uptrend_sale_payments")
+              .select("payment_method, amount, finance_transaction_id")
+              .eq("sale_id", editingSale.id)
+              .eq("user_id", user.id),
+
+            supabase
+              .from("uptrend_credit_debts")
+              .select("customer_id, due_date")
+              .eq("sale_id", editingSale.id)
+              .eq("user_id", user.id)
+              .maybeSingle(),
+          ]);
+
+          if (editingPaymentsResult.error) {
+            throw editingPaymentsResult.error;
+          }
+
+          if (editingDebtResult.error) {
+            throw editingDebtResult.error;
+          }
+
+          const originalPayments = editingPaymentsResult.data || [];
+          const originalCash = originalPayments
+            .filter((item) => item.payment_method === "cash")
+            .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+          const originalTransfer = originalPayments
+            .filter((item) => item.payment_method === "transfer")
+            .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+          const transferRow = originalPayments.find(
+            (item) => item.payment_method === "transfer"
+          );
+
+          if (mounted) {
+            setCashAmount(String(originalCash));
+            setTransferAmount(String(originalTransfer));
+            setPaymentMode(
+              originalCash > 0.01 && originalTransfer > 0.01
+                ? "split"
+                : originalTransfer > 0.01
+                  ? "transfer"
+                  : "cash"
+            );
+            setCustomerId(
+              editingDebtResult.data?.customer_id ||
+              editingSale.customerId ||
+              ""
+            );
+            setDueDate(editingDebtResult.data?.due_date || "");
+            setSale((current) => ({
+              ...current,
+              financeTransactionId:
+                transferRow?.finance_transaction_id ||
+                editingSale.financeTransactionId ||
+                "",
+            }));
+            setEditingPaymentsLoaded(true);
+          }
+        }
+
         const linkQueryResults = [
           salesLinksResult,
           salePaymentLinksResult,
@@ -677,122 +746,51 @@ function RecordSale({
       }
 
       const total = saleTotal;
-
-      console.log("UPTREND PAYMENT DEBUG", {
-  paymentMode,
-  cashAmount,
-  transferAmount,
-  saleTotal,
-  total,
-  paymentTotal,
-  paymentRemaining,
-});
+      const cash = paymentMode === "transfer" ? 0 : Number(cashAmount || 0);
+      const transfer = paymentMode === "cash" ? 0 : Number(transferAmount || 0);
+      const paid = cash + transfer;
+      const outstanding = total - paid;
 
       if (!Number.isFinite(total) || total <= 0) {
         return "Please enter a valid selling price first.";
       }
-
-      if (paymentMode === "cash") {
-        const cash = Number(cashAmount || 0);
-
-        if (!Number.isFinite(cash) || cash <= 0) {
-          return "Enter the customer's initial payment.";
+      if (!Number.isFinite(cash) || cash < 0) {
+        return "Cash amount cannot be negative.";
+      }
+      if (!Number.isFinite(transfer) || transfer < 0) {
+        return "Transfer amount cannot be negative.";
+      }
+      if (paid > total + 0.01) {
+        return "Initial payment cannot be greater than the sale total.";
+      }
+      if (outstanding > 0.01) {
+        if (!customerId) {
+          return "Please select a customer for the outstanding balance.";
         }
-
-        if (cash - total > 0.01) {
-          return "Initial payment cannot be greater than the sale total.";
-        }
-
-        if (cash < total && !dueDate) {
+        if (!dueDate) {
           return "Please select a due date for the outstanding balance.";
         }
-
-        return "";
       }
-
-      if (paymentMode === "transfer") {
+      if (transfer > 0.01) {
         if (!sale.financeTransactionId) {
-          return "Please select the bank transaction received for this sale.";
+          return "Please select the bank transaction received for the transfer payment.";
         }
-
         if (!selectedTransfer) {
           return "The selected bank transaction could not be found.";
         }
-
         if (!isTransferAvailable(selectedTransfer)) {
           return "This bank transaction has already been linked to another record. Please select an unused transaction.";
         }
-
         if (
           selectedTransfer.type !== "credit" ||
           selectedTransfer.status !== "completed"
         ) {
           return "The selected transaction must be a completed money-in transaction.";
         }
-
-        if (
-          Math.abs(Number(selectedTransfer.amount) - total) >
-          0.01
-        ) {
+        if (Math.abs(Number(selectedTransfer.amount) - transfer) > 0.01) {
           return "The selected bank transaction amount must match the transfer payment.";
         }
-
-        return "";
       }
-
-      const cash = Number(cashAmount || 0);
-      const transfer = Number(transferAmount || 0);
-
-      if (!Number.isFinite(cash) || cash < 0) {
-        return "Cash amount cannot be negative.";
-      }
-
-      if (!Number.isFinite(transfer) || transfer < 0) {
-        return "Transfer amount cannot be negative.";
-      }
-
-      if (cash <= 0 || transfer <= 0) {
-        return "Enter both a cash amount and a transfer amount.";
-      }
-
-      if (cash + transfer > total + 0.01) {
-        return "Initial payment cannot be greater than the sale total.";
-      }
-
-      if (cash + transfer <= 0) {
-        return "Enter the customer's initial payment.";
-      }
-
-      if (cash + transfer < total && !dueDate) {
-        return "Please select a due date for the outstanding balance.";
-      }
-
-      if (!sale.financeTransactionId) {
-        return "Please select the bank transaction received for the transfer portion.";
-      }
-
-      if (!selectedTransfer) {
-        return "The selected bank transaction could not be found.";
-      }
-
-      if (!isTransferAvailable(selectedTransfer)) {
-        return "This bank transaction has already been linked to another record. Please select an unused transaction.";
-      }
-
-      if (
-        selectedTransfer.type !== "credit" ||
-        selectedTransfer.status !== "completed"
-      ) {
-        return "The selected transfer must be a completed money-in transaction.";
-      }
-
-      if (
-        Math.abs(Number(selectedTransfer.amount) - transfer) >
-        0.01
-      ) {
-        return "The selected bank transaction amount must match the transfer portion.";
-      }
-
       return "";
     }
 
@@ -826,31 +824,37 @@ function RecordSale({
   const saveSale = async (
     recordAnother = false
   ) => {
+    if (isEditing && !editingPaymentsLoaded) {
+      setError("Please wait while the original sale payments load.");
+      return;
+    }
+
+    if (savingSale) return;
+    setSavingSale(true);
     setError("");
     setSaved(false);
 
-    const validationError =
-      validateStep();
+    const validationError = validateStep();
 
     if (validationError) {
-  console.log("UPTREND VALIDATION ERROR", {
-    validationError,
-    paymentMode,
-    cashAmount,
-    transferAmount,
-    saleTotal,
-    paymentTotal,
-    paymentRemaining,
-  });
+      console.log("UPTREND VALIDATION ERROR", {
+        validationError,
+        paymentMode,
+        cashAmount,
+        transferAmount,
+        saleTotal,
+        paymentTotal,
+        paymentRemaining,
+      });
 
-  setError(validationError);
-  return;
+      setError(validationError);
+      setSavingSale(false);
+      return;
     }
 
     if (!selectedProduct) {
-      setError(
-        "Please select a valid product."
-      );
+      setError("Please select a valid product.");
+      setSavingSale(false);
       return;
     }
 
@@ -860,6 +864,7 @@ function RecordSale({
       sale.date < freeHistoryCutoff
     ) {
       setHistoricalAccessOpen(true);
+      setSavingSale(false);
       return;
     }
 
@@ -875,13 +880,29 @@ function RecordSale({
         return;
       }
 
+      const payments = [];
+      const cashPayment = paymentMode === "transfer" ? 0 : Number(cashAmount || 0);
+      const transferPayment = paymentMode === "cash" ? 0 : Number(transferAmount || 0);
+
+      if (cashPayment > 0.01) {
+        payments.push({
+          payment_method: "cash",
+          amount: cashPayment,
+          finance_transaction_id: null,
+        });
+      }
+
+      if (transferPayment > 0.01) {
+        payments.push({
+          payment_method: "transfer",
+          amount: transferPayment,
+          finance_transaction_id: sale.financeTransactionId,
+        });
+      }
+
       if (isEditing) {
-        const {
-          data: updatedSaleRow,
-          error: saleError,
-        } = await supabase.rpc(
-          "update_sale",
-          {
+        const { data: updatedSaleRow, error: saleError } =
+          await supabase.rpc("update_sale_with_payments", {
             p_sale_id: editingSale.id,
             p_product_id: selectedProduct.id,
             p_product_name: selectedProduct.name,
@@ -889,12 +910,12 @@ function RecordSale({
             p_cost_price: costPrice,
             p_selling_price: sellingPrice / quantity,
             p_sale_date: sale.date,
-          }
-        );
+            p_payments: payments,
+            p_customer_id: customerId || null,
+            p_due_date: paymentRemaining > 0.01 ? dueDate : null,
+          });
 
-        if (saleError) {
-          throw saleError;
-        }
+        if (saleError) throw saleError;
 
         if (!updatedSaleRow) {
           throw new Error(
@@ -916,6 +937,10 @@ function RecordSale({
             productName: selectedProduct.name,
             quantity,
             sellingPrice,
+            paymentMode,
+            payments,
+            customerId: customerId || null,
+            dueDate: paymentRemaining > 0.01 ? dueDate : null,
           },
         });
 
@@ -929,45 +954,6 @@ function RecordSale({
         }, 900);
 
         return;
-      }
-
-      let payments = [];
-
-      if (paymentMode === "cash") {
-        payments = [
-          {
-            payment_method: "cash",
-            amount: Number(cashAmount),
-            finance_transaction_id: null,
-          },
-        ];
-      }
-
-      if (paymentMode === "transfer") {
-        payments = [
-          {
-            payment_method: "transfer",
-            amount: Number(transferAmount),
-            finance_transaction_id:
-              sale.financeTransactionId,
-          },
-        ];
-      }
-
-      if (paymentMode === "split") {
-        payments = [
-          {
-            payment_method: "cash",
-            amount: Number(cashAmount),
-            finance_transaction_id: null,
-          },
-          {
-            payment_method: "transfer",
-            amount: Number(transferAmount),
-            finance_transaction_id:
-              sale.financeTransactionId,
-          },
-        ];
       }
 
       const {
@@ -1051,6 +1037,8 @@ function RecordSale({
         saveError?.message ||
           "We couldn't record this sale. Please try again."
       );
+    } finally {
+      setSavingSale(false);
     }
   };
   if (loadingData) {
