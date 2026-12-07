@@ -1491,19 +1491,6 @@ const selectedCashDebtPayments =
             transaction.type === "credit" &&
             isOnOrBeforeSelectedDate(
               transaction.createdAt
-            ) &&
-            !(
-              String(transaction.category || "").toLowerCase() === "sales" &&
-              String(transaction.metadata?.source || "").toLowerCase() === "manual" &&
-              String(transaction.metadata?.entry_type || "").toLowerCase() === "bookkeeping" &&
-              !transaction.metadata?.sale_id &&
-              !transaction.metadata?.linked_sale_id &&
-              !transaction.metadata?.linked_record_id &&
-              !transaction.metadata?.linked_record &&
-              !salePayments.some(
-                (payment) =>
-                  payment.financeTransactionId === transaction.id
-              )
             )
         )
         .reduce(
