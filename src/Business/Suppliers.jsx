@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./Suppliers.css";
 import { supabase } from "../lib/supabase";
@@ -71,7 +70,11 @@ const getAccountPaymentForm = () => ({
  * Includes both purchase-linked supplier payments and
  * general supplier account payments.
  */
-const getCashAvailable = async (userId) => {
+const getCashAvailable = async (userId, branchId) => {
+  if (!userId || !branchId) {
+    throw new Error("Select a branch before checking available cash.");
+  }
+
   const [
     financeResult,
     salesResult,
@@ -83,47 +86,56 @@ const getCashAvailable = async (userId) => {
     financeTransactionsResult,
   ] = await Promise.all([
     supabase
-      .from("finance_settings")
+      .from("uptrend_finance_accounts")
       .select("opening_balance")
       .eq("user_id", userId)
+      .eq("branch_id", branchId)
+      .eq("currency", "NGN")
       .maybeSingle(),
 
     supabase
       .from("uptrend_sale_payments")
       .select("amount,payment_method,created_at")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
 
     supabase
       .from("uptrend_credit_debt_payments")
       .select("amount,payment_method,payment_date,created_at")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
 
     supabase
       .from("expenses")
       .select("amount,payment_method,expense_date")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
 
     supabase
       .from("uptrend_supplier_payments")
       .select("amount,payment_method,payment_date,created_at")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
 
     supabase
       .from("uptrend_supplier_account_transactions")
       .select("amount,transaction_type,payment_method,transaction_date")
       .eq("user_id", userId)
+      .eq("branch_id", branchId)
       .eq("transaction_type", "payment")
       .eq("payment_method", "cash"),
 
     supabase
       .from("uptrend_sale_returns")
       .select("refund_amount,refund_method,return_date")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
 
     supabase
       .from("uptrend_finance_transactions")
       .select("amount,type,status,category,created_at")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .eq("branch_id", branchId),
   ]);
 
   const results = [
@@ -138,27 +150,17 @@ const getCashAvailable = async (userId) => {
   ];
 
   const failed = results.find((result) => result.error);
-
-  if (failed) {
-    throw failed.error;
-  }
+  if (failed) throw failed.error;
 
   const endDate = new Date();
-
   const beforeDate = (value) => {
     if (!value) return false;
-
     const date = new Date(value);
-
-    return (
-      !Number.isNaN(date.getTime()) &&
-      date <= endDate
-    );
+    return !Number.isNaN(date.getTime()) && date <= endDate;
   };
 
   return (
     Number(financeResult.data?.opening_balance || 0) +
-
     (financeTransactionsResult.data || []).reduce(
       (sum, item) =>
         item.status === "completed" &&
@@ -169,63 +171,43 @@ const getCashAvailable = async (userId) => {
           : sum,
       0
     ) +
-
     (salesResult.data || []).reduce(
-      (sum, item) =>
-        item.payment_method === "cash" &&
-        beforeDate(item.created_at)
-          ? sum + Number(item.amount || 0)
-          : sum,
+      (sum, item) => item.payment_method === "cash" && beforeDate(item.created_at)
+        ? sum + Number(item.amount || 0) : sum,
       0
     ) +
-
     (debtPaymentsResult.data || []).reduce(
-      (sum, item) =>
-        String(item.payment_method || "").toLowerCase() === "cash" &&
+      (sum, item) => String(item.payment_method || "").toLowerCase() === "cash" &&
         beforeDate(item.payment_date || item.created_at)
-          ? sum + Number(item.amount || 0)
-          : sum,
+          ? sum + Number(item.amount || 0) : sum,
       0
     ) -
-
     (expensesResult.data || []).reduce(
-      (sum, item) =>
-        item.payment_method === "cash" &&
-        beforeDate(item.expense_date)
-          ? sum + Number(item.amount || 0)
-          : sum,
+      (sum, item) => item.payment_method === "cash" && beforeDate(item.expense_date)
+        ? sum + Number(item.amount || 0) : sum,
       0
     ) -
-
     (supplierPaymentsResult.data || []).reduce(
-      (sum, item) =>
-        item.payment_method === "cash" &&
+      (sum, item) => item.payment_method === "cash" &&
         beforeDate(item.payment_date || item.created_at)
-          ? sum + Number(item.amount || 0)
-          : sum,
+          ? sum + Number(item.amount || 0) : sum,
       0
     ) -
-
     (accountPaymentsResult.data || []).reduce(
-      (sum, item) =>
-        beforeDate(item.transaction_date)
-          ? sum + Number(item.amount || 0)
-          : sum,
+      (sum, item) => beforeDate(item.transaction_date)
+        ? sum + Number(item.amount || 0) : sum,
       0
     ) -
-
     (returnsResult.data || []).reduce(
-      (sum, item) =>
-        item.refund_method === "cash" &&
-        beforeDate(item.return_date)
-          ? sum + Number(item.refund_amount || 0)
-          : sum,
+      (sum, item) => item.refund_method === "cash" && beforeDate(item.return_date)
+        ? sum + Number(item.refund_amount || 0) : sum,
       0
     )
   );
 };
 
 function Suppliers({
+  branchId,
   subscription,
   onUpgrade,
   supplierToOpenId,
@@ -263,6 +245,7 @@ function Suppliers({
   const [pendingPurchaseHighlightId, setPendingPurchaseHighlightId] = useState(null);
   const [highlightedPurchaseId, setHighlightedPurchaseId] = useState(null);
   const highlightedPurchaseRef = useRef(null);
+  const loadRequestRef = useRef(0);
 
   const [supplierForm, setSupplierForm] = useState(getSupplierForm());
   const [purchaseForm, setPurchaseForm] = useState(getPurchaseForm());
@@ -374,6 +357,20 @@ function Suppliers({
   ]);
 
   const loadData = async () => {
+    const requestId = ++loadRequestRef.current;
+
+    if (!branchId) {
+      setSuppliers([]);
+      setProducts([]);
+      setPurchases([]);
+      setPayments([]);
+      setPurchaseBatches([]);
+      setAccountTransactions([]);
+      setFinanceTransactions([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -398,42 +395,49 @@ function Suppliers({
           .from("uptrend_suppliers")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("created_at", { ascending: false }),
 
         supabase
           .from("products")
           .select("id, name, cost_price, stock, low_stock_at")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", { ascending: true }),
 
         supabase
           .from("uptrend_supplier_purchases")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("purchase_date", { ascending: false }),
 
         supabase
           .from("uptrend_supplier_payments")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("payment_date", { ascending: false }),
 
         supabase
           .from("uptrend_supplier_purchase_batches")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("purchase_date", { ascending: false }),
 
         supabase
           .from("uptrend_supplier_account_transactions")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("transaction_date", { ascending: false }),
 
         supabase
           .from("uptrend_finance_transactions")
           .select("id, amount, type, status, description, reference, created_at")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .eq("type", "debit")
           .eq("status", "completed")
           .order("created_at", { ascending: false }),
@@ -446,6 +450,7 @@ function Suppliers({
       if (purchaseBatchError) throw purchaseBatchError;
       if (accountTransactionError) throw accountTransactionError;
       if (financeTransactionError) throw financeTransactionError;
+      if (requestId !== loadRequestRef.current) return;
 
       setSuppliers(supplierData || []);
       setProducts(productData || []);
@@ -455,16 +460,41 @@ function Suppliers({
       setAccountTransactions(accountTransactionData || []);
       setFinanceTransactions(financeTransactionData || []);
     } catch (error) {
-      console.error("Failed to load suppliers:", error);
-      alert(error.message || "Unable to load suppliers.");
+      if (requestId === loadRequestRef.current) {
+        console.error("Failed to load suppliers:", error);
+        alert(error.message || "Unable to load suppliers.");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    setSuppliers([]);
+    setProducts([]);
+    setPurchases([]);
+    setPayments([]);
+    setPurchaseBatches([]);
+    setAccountTransactions([]);
+    setFinanceTransactions([]);
+    setSelectedSupplierId(null);
+    setSelectedPurchaseId(null);
+    setShowDetails(false);
+    setShowSupplierForm(false);
+    setShowPurchaseForm(false);
+    setShowPaymentForm(false);
+    setShowOpeningDebtForm(false);
+    setShowAccountPaymentForm(false);
+    setEditingSupplier(null);
+    setSupplierForm(getSupplierForm());
+    setPurchaseForm(getPurchaseForm());
+    setPaymentForm(getPaymentForm());
+    setOpeningDebtForm(getOpeningDebtForm());
+    setAccountPaymentForm(getAccountPaymentForm());
     loadData();
-  }, []);
+  }, [branchId]);
 
   useEffect(() => {
     if (!supplierToOpenId || loading) return;
@@ -858,6 +888,9 @@ function Suppliers({
       if (!user) {
         throw new Error("Your session has expired.");
       }
+      if (!branchId) {
+        throw new Error("Select a branch before saving a supplier.");
+      }
 
       const payload = {
         name: supplierForm.name.trim(),
@@ -876,13 +909,15 @@ function Suppliers({
           .from("uptrend_suppliers")
           .update(payload)
           .eq("id", editingSupplier.id)
-          .eq("user_id", user.id));
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId));
       } else {
         ({ error } = await supabase
           .from("uptrend_suppliers")
           .insert({
             ...payload,
             user_id: user.id,
+            branch_id: branchId,
           }));
       }
 
@@ -940,7 +975,8 @@ function Suppliers({
         .from("uptrend_suppliers")
         .delete()
         .eq("id", supplier.id)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .eq("branch_id", branchId);
 
       if (error) throw error;
 
@@ -1180,7 +1216,7 @@ function Suppliers({
       }
 
       if (cashAmount > 0) {
-        const cashAvailable = await getCashAvailable(user.id);
+        const cashAvailable = await getCashAvailable(user.id, branchId);
 
         if (cashAmount > cashAvailable) {
           throw new Error(
@@ -1367,7 +1403,7 @@ function Suppliers({
       }
 
       if (cashAmount > 0) {
-        const cashAvailable = await getCashAvailable(user.id);
+        const cashAvailable = await getCashAvailable(user.id, branchId);
 
         if (cashAmount > cashAvailable) {
           throw new Error(
@@ -1553,7 +1589,7 @@ function Suppliers({
       }
 
       if (cashAmount > 0) {
-        const cashAvailable = await getCashAvailable(user.id);
+        const cashAvailable = await getCashAvailable(user.id, branchId);
 
         if (cashAmount > cashAvailable) {
           throw new Error(
@@ -1645,7 +1681,8 @@ function Suppliers({
         .from("uptrend_supplier_purchases")
         .delete()
         .eq("id", purchase.id)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .eq("branch_id", branchId);
 
       if (error) throw error;
 

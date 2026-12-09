@@ -1,7 +1,7 @@
 import { isBusinessSubscriptionActive } from "../utils/subscription";
 import "./Products.css";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
   saveCachedRecords,
@@ -19,6 +19,8 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
   const [activityDateFilter, setActivityDateFilter] = useState("today");
   const [activityStartDate, setActivityStartDate] = useState("");
   const [activityEndDate, setActivityEndDate] = useState("");
+  const inventoryRequestRef = useRef(0);
+  const activityRequestRef = useRef(0);
 
   const isBusiness = isBusinessSubscriptionActive(subscription);
 
@@ -66,11 +68,15 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
   };
 
   const loadInventory = async (showLoader = true) => {
+    const requestId = ++inventoryRequestRef.current;
+    const isCurrentRequest = () => requestId === inventoryRequestRef.current;
+
     if (showLoader) setLoading(true);
     setError("");
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
+      if (!isCurrentRequest()) return;
       const user = session?.user;
 
       if (!user) {
@@ -89,8 +95,10 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
       if (!navigator.onLine) {
         const [cachedProducts, cachedSuppliers] = await Promise.all([
           getCachedRecords("products", user.id, branchId),
-          getCachedRecords("suppliers", user.id),
+          getCachedRecords("suppliers", user.id, branchId),
         ]);
+
+        if (!isCurrentRequest()) return;
 
         setProducts(cachedProducts.map((product) => ({
           id: product.id,
@@ -120,16 +128,19 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
           .from("uptrend_suppliers")
           .select("id, name, company_name, status")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", { ascending: true }),
       ]);
 
       if (productsResult.error) throw productsResult.error;
       if (suppliersResult.error) throw suppliersResult.error;
+      if (!isCurrentRequest()) return;
 
       await Promise.all([
         saveCachedRecords("products", user.id, productsResult.data || [], branchId),
-        saveCachedRecords("suppliers", user.id, suppliersResult.data || []),
+        saveCachedRecords("suppliers", user.id, suppliersResult.data || [], branchId),
       ]);
+      if (!isCurrentRequest()) return;
 
       setProducts((productsResult.data || []).map((product) => ({
         id: product.id,
@@ -144,18 +155,22 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
 
       setSuppliers(suppliersResult.data || []);
     } catch (loadError) {
+      if (!isCurrentRequest()) return;
       console.error("Products inventory load error:", loadError);
 
       try {
         const { data: { session } } = await supabase.auth.getSession();
+        if (!isCurrentRequest()) return;
         const user = session?.user;
 
         if (!user) throw loadError;
 
         const [cachedProducts, cachedSuppliers] = await Promise.all([
           getCachedRecords("products", user.id, branchId),
-          getCachedRecords("suppliers", user.id),
+          getCachedRecords("suppliers", user.id, branchId),
         ]);
+
+        if (!isCurrentRequest()) return;
 
         if (cachedProducts.length > 0 || cachedSuppliers.length > 0) {
           setProducts(cachedProducts.map((product) => ({
@@ -175,19 +190,24 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
           setError("We couldn't load your inventory. Please connect to the internet and try again.");
         }
       } catch (cacheError) {
+        if (!isCurrentRequest()) return;
         console.error("Products cache load error:", cacheError);
         setError("We couldn't load your inventory. Please try again.");
       }
     } finally {
-      if (showLoader) setLoading(false);
+      if (isCurrentRequest()) setLoading(false);
     }
   };
 
   const loadActivity = async (showLoader = true) => {
+    const requestId = ++activityRequestRef.current;
+    const isCurrentRequest = () => requestId === activityRequestRef.current;
+
     if (showLoader) setActivityLoading(true);
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
+      if (!isCurrentRequest()) return;
       const user = session?.user;
 
       if (!user) {
@@ -202,6 +222,7 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
 
       if (!navigator.onLine) {
         const cachedActivity = await getCachedRecords("inventoryActivity", user.id, branchId);
+        if (!isCurrentRequest()) return;
 
         setActivity(
           cachedActivity
@@ -223,18 +244,23 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
         .limit(isBusiness ? 500 : 100);
 
       if (activityError) throw activityError;
+      if (!isCurrentRequest()) return;
 
       await saveCachedRecords("inventoryActivity", user.id, data || [], branchId);
+      if (!isCurrentRequest()) return;
       setActivity(data || []);
     } catch (activityError) {
+      if (!isCurrentRequest()) return;
       console.error("Inventory activity load error:", activityError);
 
       try {
         const { data: { session } } = await supabase.auth.getSession();
+        if (!isCurrentRequest()) return;
         const user = session?.user;
 
         if (user) {
           const cachedActivity = await getCachedRecords("inventoryActivity", user.id, branchId);
+          if (!isCurrentRequest()) return;
 
           setActivity(
             cachedActivity
@@ -245,10 +271,11 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
           );
         }
       } catch (cacheError) {
+        if (!isCurrentRequest()) return;
         console.error("Inventory activity cache load error:", cacheError);
       }
     } finally {
-      if (showLoader) setActivityLoading(false);
+      if (isCurrentRequest()) setActivityLoading(false);
     }
   };
 
@@ -267,14 +294,14 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
       if (!user) return;
 
       channel = supabase
-        .channel(`uptrend-inventory-${user.id}`)
+        .channel(`uptrend-inventory-${user.id}-${branchId}`)
         .on(
           "postgres_changes",
           {
             event: "*",
             schema: "public",
             table: "uptrend_inventory_activity",
-            filter: `user_id=eq.${user.id}`,
+            filter: `branch_id=eq.${branchId}`,
           },
           async () => {
             await Promise.all([
@@ -289,7 +316,17 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
             event: "*",
             schema: "public",
             table: "products",
-            filter: `user_id=eq.${user.id}`,
+            filter: `branch_id=eq.${branchId}`,
+          },
+          () => loadInventory(false)
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "uptrend_suppliers",
+            filter: `branch_id=eq.${branchId}`,
           },
           () => loadInventory(false)
         )
@@ -863,6 +900,8 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
     switch (item.reason) {
       case "purchase":
         return "Stock purchased";
+      case "sale":
+        return "Stock sold";
       case "purchase_deleted":
         return "Purchase deleted";
       case "product_returned":
@@ -888,6 +927,8 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
     switch (item.reason) {
       case "purchase":
         return "Inventory increased from a purchase.";
+      case "sale":
+        return "Inventory decreased because a sale was recorded.";
       case "purchase_deleted":
         return "A purchase was removed from inventory.";
       case "product_returned":
@@ -1334,7 +1375,8 @@ function Products({ onOpenSupplier, subscription, onUpgrade, branchId }) {
                 <div className="mini-label">MOVEMENT INTELLIGENCE</div>
                 <h3>14-Day Stock Movement</h3>
                 <p>
-                  Daily incoming and outgoing inventory activity.
+                  Daily incoming and outgoing inventory activity from the latest
+                  500 records available in this Business view.
                 </p>
               </div>
 

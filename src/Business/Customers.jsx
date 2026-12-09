@@ -19,6 +19,7 @@ import CreditDebt from "./CreditDebt";
 import "./Customers.css";
 
 function Customers({
+  branchId,
   subscription,
   onUpgrade,
   onOpenInvoices,
@@ -47,7 +48,7 @@ function Customers({
 
   const isBusiness = isBusinessSubscriptionActive(subscription);
 
-  const loadCustomers = async () => {
+  const loadCustomers = async (activeBranchId, isActive = () => true) => {
     setLoading(true);
     setError("");
 
@@ -56,85 +57,80 @@ function Customers({
         data: { user },
       } = await supabase.auth.getUser();
 
+      if (!isActive()) return;
+
       if (!user) {
         setCustomers([]);
         setCustomerInvoices([]);
+        setCustomerDebts([]);
         return;
       }
 
-      const [
-        customersResult,
-        invoicesResult,
-        debtsResult,
-      ] = await Promise.all([
+      const [customersResult, invoicesResult, debtsResult] = await Promise.all([
         supabase
           .from("uptrend_customers")
           .select("*")
           .eq("user_id", user.id)
-          .order("created_at", {
-            ascending: false,
-          }),
+          .eq("branch_id", activeBranchId)
+          .order("created_at", { ascending: false }),
 
         supabase
           .from("uptrend_invoices")
-          .select(
-            "id, customer_id, invoice_number, status, total, issue_date, due_date"
-          )
-          .eq("user_id", user.id),
+          .select("id, customer_id, invoice_number, status, total, issue_date, due_date")
+          .eq("user_id", user.id)
+          .eq("branch_id", activeBranchId),
 
         supabase
           .from("uptrend_credit_debts")
           .select("*")
           .eq("user_id", user.id)
-          .order("created_at", {
-            ascending: false,
-          }),
+          .eq("branch_id", activeBranchId)
+          .order("created_at", { ascending: false }),
       ]);
 
-      if (customersResult.error) {
-        throw customersResult.error;
-      }
+      if (!isActive()) return;
+      if (customersResult.error) throw customersResult.error;
+      if (invoicesResult.error) throw invoicesResult.error;
+      if (debtsResult.error) throw debtsResult.error;
 
-      if (invoicesResult.error) {
-        throw invoicesResult.error;
-      }
-
-      if (debtsResult.error) {
-        throw debtsResult.error;
-      }
-
-      setCustomers(
-        customersResult.data || []
-      );
-
-      setCustomerInvoices(
-        invoicesResult.data || []
-      );
-
-      setCustomerDebts(
-        debtsResult.data || []
-      );
+      setCustomers(customersResult.data || []);
+      setCustomerInvoices(invoicesResult.data || []);
+      setCustomerDebts(debtsResult.data || []);
     } catch (loadError) {
-      console.error(
-        "Customer loading error:",
-        loadError
-      );
-
-      setError(
-        "We couldn't load your customers. Please try again."
-      );
+      if (!isActive()) return;
+      console.error("Customer loading error:", loadError);
+      setError("We couldn't load your customers. Please try again.");
+      setCustomers([]);
+      setCustomerInvoices([]);
+      setCustomerDebts([]);
     } finally {
-      setLoading(false);
+      if (isActive()) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isBusiness) {
-      loadCustomers();
-    } else {
+    let active = true;
+
+    setCustomers([]);
+    setCustomerInvoices([]);
+    setCustomerDebts([]);
+    setSelectedCustomer(null);
+
+    if (!isBusiness) {
       setLoading(false);
+      setError("");
+      return () => { active = false; };
     }
-  }, [isBusiness]);
+
+    if (!branchId) {
+      setLoading(false);
+      setError("Select a branch to view its customers.");
+      return () => { active = false; };
+    }
+
+    loadCustomers(branchId, () => active);
+    return () => { active = false; };
+  }, [isBusiness, branchId]);
 
   useEffect(() => {
     if (
@@ -289,6 +285,11 @@ function Customers({
   };
 
   const openAddForm = () => {
+    if (!branchId) {
+      setError("Select a branch before adding a customer.");
+      return;
+    }
+
     setEditingCustomer(null);
 
     setForm({
@@ -365,6 +366,10 @@ function Customers({
         );
       }
 
+      if (!branchId) {
+        throw new Error("Select a branch before saving a customer.");
+      }
+
       const payload = {
         name,
         phone:
@@ -392,6 +397,7 @@ function Customers({
             "user_id",
             user.id
           )
+          .eq("branch_id", branchId)
           .select()
           .single();
 
@@ -417,6 +423,7 @@ function Customers({
           .from("uptrend_customers")
           .insert({
             user_id: user.id,
+            branch_id: branchId,
             ...payload,
           })
           .select()
@@ -521,6 +528,10 @@ function Customers({
         );
       }
 
+      if (!branchId) {
+        throw new Error("Select a branch before deleting a customer.");
+      }
+
       const {
         error: deleteError,
       } = await supabase
@@ -533,7 +544,8 @@ function Customers({
         .eq(
           "user_id",
           user.id
-        );
+        )
+        .eq("branch_id", branchId);
 
       if (deleteError) {
         throw deleteError;
@@ -1187,11 +1199,12 @@ function Customers({
                     </div>
 
                     <CreditDebt
-                      subscription={subscription}
-                      onUpgrade={onUpgrade}
-                      customerId={selectedCustomer.id}
-                      customerName={selectedCustomer.name}
-                    />
+  branchId={branchId}
+  subscription={subscription}
+  onUpgrade={onUpgrade}
+  customerId={selectedCustomer.id}
+  customerName={selectedCustomer.name}
+/>
                   </div>
 
                   {selectedCustomer.notes && (

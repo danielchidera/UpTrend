@@ -2005,22 +2005,25 @@ const handlePaystackPayment = async () => {
           />
         );
 
+
       case "credit-debt":
-        return (
-          <CreditDebt
-            subscription={subscription}
-          />
-        );
+  return (
+    <CreditDebt
+      branchId={selectedBranchId}
+      subscription={subscription}
+    />
+  );
 
       case "suppliers":
-        return (
-          <Suppliers
-            subscription={subscription}
-            supplierToOpenId={supplierToOpenId}
-            supplierToOpenPurchaseId={supplierToOpenPurchaseId}
-            onSupplierOpenHandled={clearSupplierToOpen}
-          />
-        );
+  return (
+    <Suppliers
+      branchId={selectedBranchId}
+      subscription={subscription}
+      supplierToOpenId={supplierToOpenId}
+      supplierToOpenPurchaseId={supplierToOpenPurchaseId}
+      onSupplierOpenHandled={clearSupplierToOpen}
+    />
+  );
 
       case "exports":
         return (
@@ -2050,15 +2053,16 @@ case "transactions":
         return <Finance />;
 
       case "customers":
-        return (
-          <Customers
-            subscription={subscription}
-            onOpenInvoices={openCustomerInvoices}
-            onCreateInvoice={openNewCustomerInvoice}
-            customerToOpenId={customerToOpenId}
-            onCustomerOpenHandled={clearCustomerToOpen}
-          />
-        );
+  return (
+    <Customers
+      branchId={selectedBranchId}
+      subscription={subscription}
+      onOpenInvoices={openCustomerInvoices}
+      onCreateInvoice={openNewCustomerInvoice}
+      customerToOpenId={customerToOpenId}
+      onCustomerOpenHandled={clearCustomerToOpen}
+    />
+  );
 
       case "invoices":
         return (
