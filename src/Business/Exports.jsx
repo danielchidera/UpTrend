@@ -208,21 +208,63 @@ const EXPORT_TABLES = {
       "created_at",
     ],
   },
+  salePayments: {
+    key: "salePayments",
+    label: "Sale Payments",
+    table: "uptrend_sale_payments",
+    dateFields: ["created_at"],
+  },
+  inventoryActivity: {
+    key: "inventoryActivity",
+    label: "Inventory Activity",
+    table: "uptrend_inventory_activity",
+    dateFields: ["occurred_at", "created_at"],
+  },
+  financeTransactions: {
+    key: "financeTransactions",
+    label: "Finance Transactions",
+    table: "uptrend_finance_transactions",
+    dateFields: ["created_at"],
+  },
+  supplierPurchaseBatches: {
+    key: "supplierPurchaseBatches",
+    label: "Supplier Purchase Batches",
+    table: "uptrend_supplier_purchase_batches",
+    dateFields: ["purchase_date", "created_at"],
+  },
+  supplierAccountTransactions: {
+    key: "supplierAccountTransactions",
+    label: "Supplier Account Transactions",
+    table: "uptrend_supplier_account_transactions",
+    dateFields: ["transaction_date", "created_at"],
+  },
+  saleReturns: {
+    key: "saleReturns",
+    label: "Sale Returns",
+    table: "uptrend_sale_returns",
+    dateFields: ["return_date", "created_at"],
+  },
 };
 
 const EXPORT_ORDER = [
   "sales",
+  "salePayments",
+  "saleReturns",
   "expenses",
   "products",
+  "inventoryActivity",
   "customers",
   "invoices",
   "invoiceItems",
   "suppliers",
   "supplierPurchases",
+  "supplierPurchaseBatches",
   "supplierPayments",
+  "supplierAccountTransactions",
   "creditDebt",
   "creditDebtPayments",
   "finance",
+  "financeTransactions",
   "businessTargets",
 ];
 
@@ -234,16 +276,22 @@ const EXPORT_ORDER = [
 
 const DEFAULT_SELECTED = [
   "sales",
+  "salePayments",
+  "saleReturns",
   "expenses",
   "products",
+  "inventoryActivity",
   "customers",
   "invoices",
   "suppliers",
   "supplierPurchases",
+  "supplierPurchaseBatches",
   "supplierPayments",
+  "supplierAccountTransactions",
   "creditDebt",
   "creditDebtPayments",
   "finance",
+  "financeTransactions",
   "businessTargets",
 ];
 
@@ -511,6 +559,107 @@ function getSaleProfit(sale) {
   );
 }
 
+function getExportDatasetRows(
+  key,
+  selectedData,
+  allData = {},
+  startDate,
+  endDate
+) {
+  if (key !== "sales") {
+    return getDatasetRows(
+      selectedData[key] || []
+    );
+  }
+
+  const sales = selectedData.sales || [];
+  const payments = filterRowsByDate(
+    allData.salePayments || [],
+    EXPORT_TABLES.salePayments,
+    startDate,
+    endDate
+  );
+  const customers = allData.customers || [];
+
+  const customerMap = new Map(
+    customers.map(customer => [
+      customer.id,
+      customer.name || "",
+    ])
+  );
+
+  const paymentMap = new Map();
+
+  payments.forEach(payment => {
+    const saleId = payment.sale_id;
+
+    if (!saleId) return;
+
+    if (!paymentMap.has(saleId)) {
+      paymentMap.set(saleId, {
+        amount: 0,
+        methods: new Set(),
+      });
+    }
+
+    const entry = paymentMap.get(saleId);
+
+    entry.amount += Number(payment.amount || 0);
+
+    if (payment.payment_method) {
+      entry.methods.add(payment.payment_method);
+    }
+  });
+
+  const headers = [
+    "Sale ID",
+    "Sale Date",
+    "Customer",
+    "Product",
+    "Quantity",
+    "Cost Price",
+    "Selling Price",
+    "Total Cost",
+    "Gross Sales",
+    "Amount Paid",
+    "Outstanding Balance",
+    "Payment Method",
+    "Gross Profit",
+  ];
+
+  const rows = sales.map(sale => {
+    const revenue = getSaleRevenue(sale);
+    const cost = getSaleCost(sale);
+    const payment = paymentMap.get(sale.id);
+
+    const amountPaid = payment?.amount || 0;
+
+    const methods = payment
+      ? [...payment.methods].join(", ")
+      : "";
+
+    return [
+      sale.id || "",
+      sale.sale_date || "",
+      customerMap.get(sale.customer_id) ||
+        sale.customer_name ||
+        "",
+      sale.product_name || "",
+      Number(sale.quantity || 0),
+      Number(sale.cost_price || 0),
+      Number(sale.selling_price || 0),
+      cost,
+      revenue,
+      amountPaid,
+      Math.max(revenue - amountPaid, 0),
+      methods || sale.payment_method || "",
+      getSaleProfit(sale),
+    ];
+  });
+
+  return [headers, ...rows];
+}
+
 function calculateSummary(
   sales,
   expenses
@@ -693,7 +842,7 @@ function downloadBlob(
    * Give the browser a moment to begin
    * the download before releasing the URL.
    */
-  setTimeout(() => {
+  setTimeout(async () => {
     URL.revokeObjectURL(url);
   }, 1000);
 }
@@ -705,11 +854,27 @@ function downloadBlob(
    Each dataset gets its own clearly labelled section.
 ========================================================= */
 
+function escapeCsv(value) {
+  const text =
+    value === null || value === undefined
+      ? ""
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
+
+  if (/[",\\r\\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  return text;
+}
+
 function buildCsv(
   selectedKeys,
   selectedData,
   startDate,
-  endDate
+  endDate,
+  allData = {}
 ) {
   const rows = [];
 
@@ -738,8 +903,12 @@ function buildCsv(
     ]);
 
     const datasetRows =
-      getDatasetRows(
-        selectedData[key] || []
+      getExportDatasetRows(
+        key,
+        selectedData,
+        allData,
+        startDate,
+        endDate
       );
 
     if (!datasetRows.length) {
@@ -779,51 +948,29 @@ function buildExcelWorkbook(
   selectedKeys,
   selectedData,
   startDate,
-  endDate
+  endDate,
+  allData = {}
 ) {
-  const workbook =
-    XLSX.utils.book_new();
+  const workbook = XLSX.utils.book_new();
 
-  /*
-   * Summary sheet
-   */
   const summaryRows = [
-    [
-      "UPTREND BUSINESS EXPORT",
-    ],
+    ["UPTREND BUSINESS EXPORT"],
     [],
-    [
-      "Report Period",
-      startDate,
-      endDate,
-    ],
-    [
-      "Exported At",
-      getExportTimestamp(),
-    ],
+    ["Report Period", startDate, endDate],
+    ["Exported At", getExportTimestamp()],
     [],
-    [
-      "Dataset",
-      "Records",
-    ],
+    ["Dataset", "Records"],
   ];
 
-  selectedKeys.forEach(
-    (key) => {
-      summaryRows.push([
-        getDatasetLabel(key),
-        (
-          selectedData[key] ||
-          []
-        ).length,
-      ]);
-    }
-  );
+  selectedKeys.forEach((key) => {
+    summaryRows.push([
+      getDatasetLabel(key),
+      (selectedData[key] || []).length,
+    ]);
+  });
 
   const summarySheet =
-    XLSX.utils.aoa_to_sheet(
-      summaryRows
-    );
+    XLSX.utils.aoa_to_sheet(summaryRows);
 
   summarySheet["!cols"] = [
     { wch: 30 },
@@ -837,78 +984,122 @@ function buildExcelWorkbook(
     "Summary"
   );
 
-  /*
-   * Individual data sheets.
-   *
-   * Excel worksheet names have a maximum
-   * length of 31 characters.
-   */
-  const usedSheetNames =
-    new Set(["Summary"]);
+  const usedSheetNames = new Set(["Summary"]);
 
-  selectedKeys.forEach(
-    (key) => {
-      const rows =
-        getDatasetRows(
-          selectedData[key] || []
-        );
+  selectedKeys.forEach((key) => {
+    const rows = getExportDatasetRows(
+      key,
+      selectedData,
+      allData,
+      startDate,
+      endDate
+    );
 
-      const sheetRows =
-        rows.length
-          ? rows
-          : [
-              [
-                "No records in selected period",
-              ],
-            ];
+    const sheetRows = rows.length
+      ? rows
+      : [["No records in selected period"]];
 
-      const worksheet =
-        XLSX.utils.aoa_to_sheet(
-          sheetRows
-        );
+    const worksheet =
+      XLSX.utils.aoa_to_sheet(sheetRows);
 
-      const baseName =
-        getDatasetLabel(key)
-          .replace(
-            /[\\/?*[\]:]/g,
-            ""
-          )
-          .slice(0, 31) ||
-        key.slice(0, 31);
+    const range = XLSX.utils.decode_range(
+      worksheet["!ref"]
+    );
 
-      let sheetName =
-        baseName;
+    const headers = sheetRows[0] || [];
+    const currencyFormat =
+      '"₦"#,##0.00;[Red]-"₦"#,##0.00';
+    const numberFormat = '#,##0.00';
 
-      let counter = 2;
+    const columnWidths = [];
 
-      while (
-        usedSheetNames.has(
-          sheetName
-        )
+    for (
+      let column = range.s.c;
+      column <= range.e.c;
+      column++
+    ) {
+      let maxLength = 12;
+
+      for (
+        let row = range.s.r;
+        row <= range.e.r;
+        row++
       ) {
-        const suffix =
-          ` ${counter}`;
+        const cellAddress =
+          XLSX.utils.encode_cell({ r: row, c: column });
 
-        sheetName =
-          `${baseName.slice(
-            0,
-            31 - suffix.length
-          )}${suffix}`;
+        const cell = worksheet[cellAddress];
 
-        counter += 1;
+        if (!cell) continue;
+
+        const value =
+          typeof cell.v === "object"
+            ? JSON.stringify(cell.v)
+            : String(cell.v ?? "");
+
+        maxLength = Math.max(
+          maxLength,
+          Math.min(value.length, 42)
+        );
+
+        if (row === 0) continue;
+
+        const header = String(
+          headers[column] || ""
+        ).toLowerCase();
+
+        if (
+          typeof cell.v === "number" &&
+          /amount|price|cost|sales|revenue|profit|balance|paid|value|total|refund/.test(header)
+        ) {
+          cell.z = currencyFormat;
+        } else if (
+          typeof cell.v === "number" &&
+          /quantity|stock|records/.test(header)
+        ) {
+          cell.z = numberFormat;
+        }
       }
 
-      usedSheetNames.add(
-        sheetName
-      );
-
-      XLSX.utils.book_append_sheet(
-        workbook,
-        worksheet,
-        sheetName
-      );
+      columnWidths.push({
+        wch: Math.min(Math.max(maxLength + 2, 14), 44),
+      });
     }
-  );
+
+    worksheet["!cols"] = columnWidths;
+
+    if (range.e.r >= 1 && range.e.c >= 0) {
+      worksheet["!autofilter"] = {
+        ref: XLSX.utils.encode_range({
+          s: { r: 0, c: 0 },
+          e: { r: range.e.r, c: range.e.c },
+        }),
+      };
+    }
+
+    const baseName =
+      getDatasetLabel(key)
+        .replace(/[\\/?*[\]:]/g, "")
+        .slice(0, 31) || key.slice(0, 31);
+
+    let sheetName = baseName;
+    let counter = 2;
+
+    while (usedSheetNames.has(sheetName)) {
+      const suffix = ` ${counter}`;
+      sheetName =
+        `${baseName.slice(0, 31 - suffix.length)}${suffix}`;
+      counter += 1;
+    }
+
+    usedSheetNames.add(sheetName);
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      worksheet,
+      sheetName
+    );
+  });
 
   return workbook;
 }
@@ -940,159 +1131,181 @@ function pdfValue(value) {
   return String(value);
 }
 
+function formatPdfPaymentMethod(value) {
+  if (!value) return "";
+
+  return String(value)
+    .split(",")
+    .map((method) => {
+      const normalized = method
+        .trim()
+        .toLowerCase()
+        .replace(/[_-]+/g, " ");
+
+      if (normalized.includes("transfer")) {
+        return "Transfer";
+      }
+
+      if (normalized.includes("cash")) {
+        return "Cash";
+      }
+
+      if (normalized === "pos") {
+        return "POS";
+      }
+
+      if (normalized.includes("card")) {
+        return "Card";
+      }
+
+      return normalized.replace(/\\b\\w/g, (letter) =>
+        letter.toUpperCase()
+      );
+    })
+    .join(", ");
+}
+
 function pdfTable(
   doc,
   headers,
   rows,
   state
 ) {
-  const pageWidth =
-    doc.internal.pageSize.getWidth();
-
-  const pageHeight =
-    doc.internal.pageSize.getHeight();
-
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
   const left = 36;
-
   const right = 36;
+  const usableWidth = pageWidth - left - right;
+  const columnCount = Math.max(headers.length, 1);
+  const columnWidth = usableWidth / columnCount;
+  const rowHeight = 27;
+  const bottomLimit = pageHeight - 48;
 
-  const usableWidth =
-    pageWidth -
-    left -
-    right;
-
-  const columnCount =
-    Math.max(
-      headers.length,
-      1
+  const drawTableHeader = () => {
+    doc.setFillColor(12, 67, 47);
+    doc.roundedRect(
+      left, state.y - 15, usableWidth, 25, 3, 3, "F"
     );
 
-  const columnWidth =
-    usableWidth /
-    columnCount;
+    doc.setFillColor(205, 165, 65);
+    doc.rect(left, state.y + 9, usableWidth, 2, "F");
 
-  const lineHeight = 11;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(255, 255, 255);
 
-  const rowHeight = 24;
+    headers.forEach((header, index) => {
+      const x = left + index * columnWidth + 4;
+      const lines = doc.splitTextToSize(
+        String(header),
+        Math.max(columnWidth - 8, 18)
+      );
 
-  const ensureSpace = (
-    required = rowHeight
-  ) => {
-    if (
-      state.y + required >
-      pageHeight - 42
-    ) {
-      doc.addPage();
-      state.y = 42;
-    }
+      doc.text(lines.slice(0, 2), x, state.y);
+    });
+
+    state.y += 24;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(38, 55, 46);
   };
 
-  ensureSpace(30);
+  const newTablePage = () => {
+    doc.addPage();
 
-  /*
-   * Header
-   */
-  doc.setFillColor(
-    238,
-    238,
-    238
-  );
-
-  doc.rect(
-    left,
-    state.y - 14,
-    usableWidth,
-    22,
-    "F"
-  );
-
-  doc.setFontSize(7);
-  doc.setFont(
-    "helvetica",
-    "bold"
-  );
-
-  headers.forEach(
-    (header, index) => {
-      const x =
-        left +
-        index *
-          columnWidth +
-        3;
-
-      doc.text(
-        String(header).slice(
-          0,
-          22
-        ),
-        x,
-        state.y
-      );
+    if (typeof state.drawPage === "function") {
+      state.drawPage();
     }
-  );
 
-  state.y += 22;
+    state.y = 108;
+    drawTableHeader();
+  };
 
-  doc.setFont(
-    "helvetica",
-    "normal"
-  );
+  drawTableHeader();
 
-  doc.setFontSize(6);
+  rows.forEach((row, rowIndex) => {
+    const prepared = row.map((value) => {
+      return doc.splitTextToSize(
+        pdfValue(value),
+        Math.max(columnWidth - 8, 18)
+      ).slice(0, 2);
+    });
 
-  rows.forEach(
-    (row) => {
-      ensureSpace(
-        rowHeight
-      );
+    const maxLines = Math.max(
+      1,
+      ...prepared.map(lines => lines.length)
+    );
 
-      row.forEach(
-        (value, index) => {
-          const x =
-            left +
-            index *
-              columnWidth +
-            3;
+    const actualRowHeight = Math.max(
+      rowHeight,
+      maxLines * 9 + 12
+    );
 
-          const valueText =
-            pdfValue(value);
-
-          const lines =
-            doc.splitTextToSize(
-              valueText,
-              Math.max(
-                columnWidth - 6,
-                20
-              )
-            );
-
-          doc.text(
-            lines
-              .slice(0, 2),
-            x,
-            state.y
-          );
-        }
-      );
-
-      doc.setDrawColor(
-        220,
-        220,
-        220
-      );
-
-      doc.line(
-        left,
-        state.y + 6,
-        left +
-          usableWidth,
-        state.y + 6
-      );
-
-      state.y +=
-        rowHeight;
+    if (state.y + actualRowHeight > bottomLimit) {
+      newTablePage();
     }
-  );
+
+    if (rowIndex % 2 === 0) {
+      doc.setFillColor(237, 246, 240);
+    } else {
+      doc.setFillColor(255, 255, 255);
+    }
+
+    doc.rect(
+      left,
+      state.y - 10,
+      usableWidth,
+      actualRowHeight,
+      "F"
+    );
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(38, 55, 46);
+
+    prepared.forEach((lines, index) => {
+      const x = left + index * columnWidth + 4;
+      doc.text(lines, x, state.y);
+    });
+
+    doc.setDrawColor(218, 230, 221);
+    doc.setLineWidth(0.45);
+    doc.line(
+      left,
+      state.y + actualRowHeight - 10,
+      left + usableWidth,
+      state.y + actualRowHeight - 10
+    );
+
+    state.y += actualRowHeight;
+  });
+
+  state.y += 12;
+}
+async function loadPdfLogo() {
+  try {
+    const response = await fetch("/images/uptrend-logo.png");
+
+    if (!response.ok) {
+      throw new Error("Logo file could not be loaded.");
+    }
+
+    const blob = await response.blob();
+
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(
+        new Error("Logo image could not be read.")
+      );
+
+      reader.readAsDataURL(blob);
+    });
+  } catch (error) {
+    console.warn("PDF logo unavailable; continuing without it.", error);
+    return null;
+  }
 }
 
 function buildPdf(
@@ -1100,226 +1313,273 @@ function buildPdf(
   selectedData,
   startDate,
   endDate,
-  summary
+  summary,
+  allData = {},
+  logoDataUrl = null
 ) {
-  const doc =
-    new jsPDF({
-      orientation: "landscape",
-      unit: "pt",
-      format: "a4",
-    });
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "pt",
+    format: "a4",
+  });
 
-  const pageWidth =
-    doc.internal.pageSize.getWidth();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const left = 36;
+  const right = 36;
+  const usableWidth = pageWidth - left - right;
 
-  const state = {
-    y: 42,
+  const drawPageBranding = (title = "UPTREND BUSINESS EXPORT") => {
+    doc.setFillColor(10, 48, 35);
+    doc.rect(0, 0, pageWidth, 76, "F");
+
+    doc.setFillColor(205, 165, 65);
+    doc.rect(0, 76, pageWidth, 3, "F");
+
+    if (logoDataUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(34, 14, 48, 48, 5, 5, "F");
+        doc.addImage(logoDataUrl, "PNG", 37, 17, 42, 42);
+      } catch (error) {
+        console.warn("UpTrend PDF logo could not be added:", error);
+      }
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(21);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title, 96, 34);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(220, 232, 224);
+    doc.text("BUSINESS MANAGEMENT REPORT", 97, 49);
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(235, 220, 177);
+    doc.text(
+      `Period: ${startDate} to ${endDate}`,
+      pageWidth - right,
+      29,
+      { align: "right" }
+    );
+
+    doc.setTextColor(220, 232, 224);
+    doc.text(
+      `Exported: ${getExportTimestamp()}`,
+      pageWidth - right,
+      43,
+      { align: "right" }
+    );
   };
 
-  doc.setFont(
-    "helvetica",
-    "bold"
-  );
+  const state = {
+    y: 108,
+    drawPage: () => drawPageBranding(),
+  };
 
-  doc.setFontSize(20);
-
-  doc.text(
-    "UPTREND BUSINESS EXPORT",
-    36,
-    state.y
-  );
-
-  state.y += 22;
-
-  doc.setFont(
-    "helvetica",
-    "normal"
-  );
-
-  doc.setFontSize(9);
-
-  doc.text(
-    `Report period: ${startDate} to ${endDate}`,
-    36,
-    state.y
-  );
-
-  state.y += 14;
-
-  doc.text(
-    `Exported at: ${getExportTimestamp()}`,
-    36,
-    state.y
-  );
-
-  state.y += 24;
+  drawPageBranding();
 
   /*
-   * Financial summary
+   * Financial summary cards
    */
-  doc.setFont(
-    "helvetica",
-    "bold"
-  );
-
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
+  doc.setTextColor(10, 67, 47);
+  doc.text("FINANCIAL OVERVIEW", left, state.y);
 
-  doc.text(
-    "Financial Summary",
-    36,
-    state.y
-  );
-
-  state.y += 18;
-
-  doc.setFont(
-    "helvetica",
-    "normal"
-  );
-
-  doc.setFontSize(8);
+  state.y += 13;
 
   const summaryItems = [
-    [
-      "Revenue",
-      formatMoney(
-        summary.revenue
-      ),
-    ],
-    [
-      "Product Cost",
-      formatMoney(
-        summary.productCost
-      ),
-    ],
-    [
-      "Gross Profit",
-      formatMoney(
-        summary.grossProfit
-      ),
-    ],
-    [
-      "Expenses",
-      formatMoney(
-        summary.expenses
-      ),
-    ],
-    [
-      "Remaining Expenses",
-      formatMoney(
-        summary.remainingExpenses
-      ),
-    ],
-    [
-      "Net Profit",
-      formatMoney(
-        summary.netProfit
-      ),
-    ],
+    ["Revenue", formatMoney(summary.revenue)],
+    ["Product Cost", formatMoney(summary.productCost)],
+    ["Gross Profit", formatMoney(summary.grossProfit)],
+    ["Expenses", formatMoney(summary.expenses)],
+    ["Remaining Expenses", formatMoney(summary.remainingExpenses)],
+    ["Net Profit", formatMoney(summary.netProfit)],
   ];
 
-  summaryItems.forEach(
-    ([label, value]) => {
-      doc.text(
-        `${label}: ${value}`,
-        36,
-        state.y
-      );
+  const cardGap = 8;
+  const cardWidth = (usableWidth - cardGap * 5) / 6;
+  const cardHeight = 49;
 
-      state.y += 12;
-    }
-  );
+  summaryItems.forEach(([label, value], index) => {
+    const x = left + index * (cardWidth + cardGap);
 
-  state.y += 12;
+    doc.setFillColor(
+      index === 5 ? 10 : 237,
+      index === 5 ? 67 : 246,
+      index === 5 ? 47 : 240
+    );
+
+    doc.roundedRect(
+      x,
+      state.y,
+      cardWidth,
+      cardHeight,
+      4,
+      4,
+      "F"
+    );
+
+    doc.setFillColor(205, 165, 65);
+    doc.rect(x, state.y, cardWidth, 3, "F");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(
+      index === 5 ? 235 : 75,
+      index === 5 ? 220 : 91,
+      index === 5 ? 177 : 80
+    );
+    doc.text(label, x + 8, state.y + 17);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(
+      index === 5 ? 255 : 10,
+      index === 5 ? 255 : 67,
+      index === 5 ? 255 : 47
+    );
+
+    const valueLines = doc.splitTextToSize(
+      String(value),
+      cardWidth - 14
+    );
+
+    doc.text(
+      valueLines.slice(0, 2),
+      x + 8,
+      state.y + 33
+    );
+  });
+
+  state.y += cardHeight + 25;
 
   /*
    * Selected datasets
    */
-  selectedKeys.forEach(
-    (key) => {
-      const label =
-        getDatasetLabel(key);
+  selectedKeys.forEach((key) => {
+    const label = getDatasetLabel(key);
+    const rawRows = selectedData[key] || [];
 
-      const rawRows =
-        selectedData[key] || [];
+    if (state.y > pageHeight - 90) {
+      doc.addPage();
+      drawPageBranding();
+      state.y = 108;
+    }
 
-      doc.setFont(
-        "helvetica",
-        "bold"
-      );
+    doc.setFillColor(10, 67, 47);
+    doc.roundedRect(
+      left,
+      state.y - 12,
+      usableWidth,
+      25,
+      3,
+      3,
+      "F"
+    );
 
-      doc.setFontSize(11);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(255, 255, 255);
+    doc.text(label, left + 9, state.y + 4);
 
-      if (
-        state.y >
-        doc.internal.pageSize.getHeight() -
-          70
-      ) {
-        doc.addPage();
-        state.y = 42;
-      }
+    doc.setFillColor(205, 165, 65);
+    doc.rect(left, state.y + 13, usableWidth, 2, "F");
 
+    state.y += 32;
+
+    const table = getExportDatasetRows(
+      key,
+      selectedData,
+      allData,
+      startDate,
+      endDate
+    );
+
+    if (!table.length) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(80, 95, 85);
       doc.text(
-        label,
-        36,
+        "No records in selected period.",
+        left,
         state.y
       );
 
-      state.y += 18;
+      state.y += 24;
+      return;
+    }
 
-      const table =
-        getDatasetRows(
-          rawRows
-        );
+    const [originalHeaders, ...originalRows] = table;
 
-      if (!table.length) {
-        doc.setFont(
-          "helvetica",
-          "normal"
-        );
+    const paymentMethodIndex = originalHeaders.findIndex(
+      (header) =>
+        /payment[_ ]?methods?/i.test(String(header))
+    );
 
-        doc.setFontSize(8);
+    const headers = originalHeaders.map((header) =>
+      /payment[_ ]?methods?/i.test(String(header))
+        ? "Payment Method"
+        : header
+    );
 
-        doc.text(
-          "No records in selected period.",
-          36,
-          state.y
-        );
+    const rows = originalRows.map((row) => {
+      const updatedRow = [...row];
 
-        state.y += 24;
-
-        return;
+      if (paymentMethodIndex >= 0) {
+        updatedRow[paymentMethodIndex] =
+          formatPdfPaymentMethod(
+            updatedRow[paymentMethodIndex]
+          );
       }
 
-      const [
-        headers,
-        ...rows
-      ] = table;
+      return updatedRow;
+    });
 
-      /*
-       * PDF tables with a very large number
-       * of columns are difficult to read.
-       *
-       * We preserve all data in CSV/Excel.
-       * PDF displays the first 8 columns.
-       */
-      const maxPdfColumns =
-        8;
+    /*
+     * Split wide PDF tables into column sections
+     * so every column remains included.
+     */
+    const columnChunkSize = 7;
 
-      const visibleHeaders =
-        headers.slice(
-          0,
-          maxPdfColumns
+    for (
+      let columnStart = 0;
+      columnStart < headers.length;
+      columnStart += columnChunkSize
+    ) {
+      const columnEnd = Math.min(
+        columnStart + columnChunkSize,
+        headers.length
+      );
+
+      if (columnStart > 0) {
+        doc.addPage();
+        drawPageBranding();
+        state.y = 108;
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9);
+        doc.setTextColor(10, 67, 47);
+        doc.text(
+          `${label} — continued: columns ${columnStart + 1}-${columnEnd} of ${headers.length}`,
+          left,
+          state.y - 12
         );
 
-      const visibleRows =
-        rows.map(
-          (row) =>
-            row.slice(
-              0,
-              maxPdfColumns
-            )
-        );
+        state.y += 8;
+      }
+
+      const visibleHeaders = headers.slice(
+        columnStart,
+        columnEnd
+      );
+
+      const visibleRows = rows.map((row) =>
+        row.slice(columnStart, columnEnd)
+      );
 
       pdfTable(
         doc,
@@ -1327,44 +1587,48 @@ function buildPdf(
         visibleRows,
         state
       );
-
-      state.y += 18;
     }
-  );
+
+    state.y += 18;
+  });
 
   /*
    * Page numbers
    */
-  const pageCount =
-    doc.getNumberOfPages();
+  const pageCount = doc.getNumberOfPages();
 
-  for (
-    let page = 1;
-    page <= pageCount;
-    page += 1
-  ) {
+  for (let page = 1; page <= pageCount; page += 1) {
     doc.setPage(page);
 
-    const height =
-      doc.internal.pageSize.getHeight();
+    doc.setDrawColor(205, 165, 65);
+    doc.setLineWidth(0.7);
+    doc.line(
+      left,
+      pageHeight - 34,
+      pageWidth - right,
+      pageHeight - 34
+    );
 
+    doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
+    doc.setTextColor(80, 100, 88);
 
-    doc.setFont(
-      "helvetica",
-      "normal"
+    doc.text(
+      "UPTREND  |  BUSINESS MANAGEMENT",
+      left,
+      pageHeight - 20
     );
 
     doc.text(
-      `UpTrend • Page ${page} of ${pageCount}`,
-      pageWidth - 140,
-      height - 20
+      `Page ${page} of ${pageCount}`,
+      pageWidth - right,
+      pageHeight - 20,
+      { align: "right" }
     );
   }
 
   return doc;
 }
-
 /* =========================================================
    COMPONENT
 ========================================================= */
@@ -1614,7 +1878,7 @@ function Exports({
      * Let the UI render the loading state before
      * the browser performs the export work.
      */
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
         if (format === "csv") {
           const csv =
@@ -1622,7 +1886,8 @@ function Exports({
               selected,
               selectedData,
               startDate,
-              endDate
+              endDate,
+              data
             );
 
           const blob =
@@ -1650,7 +1915,8 @@ function Exports({
               selected,
               selectedData,
               startDate,
-              endDate
+              endDate,
+              data
             );
 
           const workbookBuffer =
@@ -1682,13 +1948,17 @@ function Exports({
         }
 
         if (format === "pdf") {
+          const logoDataUrl = await loadPdfLogo();
+
           const pdf =
             buildPdf(
               selected,
               selectedData,
               startDate,
               endDate,
-              summary
+              summary,
+              data,
+              logoDataUrl
             );
 
           pdf.save(

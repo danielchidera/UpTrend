@@ -73,7 +73,10 @@ function Dashboard({
 
   const lineChartScrollRef = useRef(null);
   const barChartScrollRef = useRef(null);
+  const loadRequestRef = useRef(0);
   const loadData = async () => {
+    const requestId = ++loadRequestRef.current;
+    const isCurrentRequest = () => requestId === loadRequestRef.current;
     if (!branchId) {
       setSales([]);
       setProducts([]);
@@ -133,6 +136,7 @@ function Dashboard({
 
       if (!navigator.onLine) {
         const snapshot = await getDashboardSnapshot(user.id, branchId);
+        if (!isCurrentRequest()) return;
 
         if (!snapshot) {
           throw new Error(
@@ -176,6 +180,7 @@ function Dashboard({
         productsResult,
         expensesResult,
         financeResult,
+        legacyFinanceResult,
         salePaymentsResult,
         supplierPaymentsResult,
         saleReturnsResult,
@@ -219,6 +224,16 @@ function Dashboard({
             ascending: false,
           }),
 
+        supabase
+          .from("uptrend_branch_finance_settings")
+          .select("opening_cash_balance")
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
+          .maybeSingle(),
+
+        // Legacy opening cash was stored once per user before branches
+        // were introduced. It is only a fallback for the default branch
+        // when that branch has no branch-specific opening balance.
         supabase
           .from("finance_settings")
           .select("opening_balance")
@@ -306,6 +321,8 @@ function Dashboard({
           }),
       ]);
 
+      if (!isCurrentRequest()) return;
+
       if (salesResult.error) {
         throw salesResult.error;
       }
@@ -320,6 +337,10 @@ function Dashboard({
 
       if (financeResult.error) {
         throw financeResult.error;
+      }
+
+      if (legacyFinanceResult.error) {
+        throw legacyFinanceResult.error;
       }
 
       if (salePaymentsResult.error) {
@@ -492,14 +513,31 @@ function Dashboard({
           })
         );
 
-      const openingBalance =
-        Number(
-          financeResult.data
-            ?.opening_balance || 0
-        );
+      const isDefaultBranch = branches.some(
+        (branch) =>
+          branch.id === branchId &&
+          branch.is_default === true
+      );
+
+      const hasBranchOpeningBalance =
+        financeResult.data !== null;
+
+      const hasLegacyOpeningBalance =
+        isDefaultBranch &&
+        legacyFinanceResult.data !== null &&
+        legacyFinanceResult.data?.opening_balance !== null &&
+        legacyFinanceResult.data?.opening_balance !== undefined;
+
+      // Prefer the branch-specific value. Only carry forward the old
+      // user-level value for the default branch when no branch value exists.
+      const openingBalance = hasBranchOpeningBalance
+        ? Number(financeResult.data.opening_cash_balance || 0)
+        : hasLegacyOpeningBalance
+          ? Number(legacyFinanceResult.data.opening_balance || 0)
+          : 0;
 
       setOpeningCashSet(
-        financeResult.data !== null
+        hasBranchOpeningBalance || hasLegacyOpeningBalance
       );
 
       const account =
@@ -660,13 +698,15 @@ function Dashboard({
           financeTransactions: mappedFinanceTransactions,
           inventoryActivity: mappedInventoryActivity,
           openingBalance,
-          openingCashSet: financeResult.data !== null,
+          openingCashSet:
+            hasBranchOpeningBalance || hasLegacyOpeningBalance,
           bankOpeningBalance: Number(account?.opening_balance || 0),
         }, branchId);
       } catch (cacheError) {
         console.warn("Dashboard snapshot could not be saved:", cacheError);
       }
     } catch (loadError) {
+      if (!isCurrentRequest()) return;
       console.error(
         "Dashboard data load failed:",
         loadError
@@ -684,6 +724,7 @@ function Dashboard({
             session.user.id,
             branchId
           );
+          if (!isCurrentRequest()) return;
 
           if (snapshot) {
             setSales(snapshot.sales || []);
@@ -735,11 +776,28 @@ function Dashboard({
         );
       }
     } finally {
-      setLoading(false);
+      if (isCurrentRequest()) setLoading(false);
     }
   };
 
   useEffect(() => {
+    setLoading(true);
+    setError("");
+    setSales([]);
+    setProducts([]);
+    setExpenses([]);
+    setSalePayments([]);
+    setSupplierPayments([]);
+    setSaleReturns([]);
+    setCustomerDebts([]);
+    setCustomerDebtPayments([]);
+    setCustomers([]);
+    setFinanceTransactions([]);
+    setInventoryActivity([]);
+    setFinance({ openingBalance: 0 });
+    setBankOpeningBalance(0);
+    setOpeningCashSet(false);
+    setOpeningInput("");
     loadData();
 
     const refresh = () => {
@@ -766,6 +824,7 @@ function Dashboard({
         "storage",
         refresh
       );
+      loadRequestRef.current += 1;
     };
   }, [branchId]);
 
@@ -2133,10 +2192,11 @@ const selectedCashDebtPayments =
         const {
           error: saveError,
         } = await supabase
-          .from("finance_settings")
+          .from("uptrend_branch_finance_settings")
           .insert({
             user_id: user.id,
-            opening_balance: amount,
+            branch_id: branchId,
+            opening_cash_balance: amount,
             updated_at: new Date().toISOString(),
           });
 
@@ -2153,6 +2213,7 @@ const selectedCashDebtPayments =
           details: {
             openingBalance: amount,
             setting: "one_time_opening_cash",
+            branchId,
           },
         });
 

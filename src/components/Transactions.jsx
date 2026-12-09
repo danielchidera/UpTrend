@@ -42,7 +42,7 @@ const getTransactionDateKey = (value) => {
   return `${year}-${month}-${day}`;
 };
 
-function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
+function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
   const [filter, setFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("today");
   const [startDate, setStartDate] = useState("");
@@ -64,6 +64,15 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
       setLoading(true);
       setError("");
 
+      if (!branchId) {
+        setTransactions([]);
+        setOpeningBalance(0);
+        setAvailableCash(0);
+        setSelectedTransaction(null);
+        setLoading(false);
+        return;
+      }
+
       const {
         data: { user },
         error: authError,
@@ -78,8 +87,18 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
         return;
       }
 
+      const { data: selectedBranch, error: branchError } = await supabase
+        .from("uptrend_branches")
+        .select("id,is_default")
+        .eq("id", branchId)
+        .eq("user_id", user.id)
+        .single();
+
+      if (branchError) throw branchError;
+
       const accountResult = await supabase.rpc(
-        "get_or_create_uptrend_finance_account"
+        "get_or_create_uptrend_finance_account",
+        { p_branch_id: branchId }
       );
 
       if (accountResult.error) {
@@ -114,6 +133,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
             "id,type,amount,status,category,description,reference,external_reference,metadata,created_at,updated_at"
           )
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .eq("account_id", accountId)
           .order("created_at", {
             ascending: true,
@@ -122,21 +142,25 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           .from("expenses")
           .select("id,name,finance_transaction_id")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .not("finance_transaction_id", "is", null),
         supabase
           .from("sales")
           .select("id,product_name,finance_transaction_id")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .not("finance_transaction_id", "is", null),
         supabase
           .from("uptrend_supplier_payments")
           .select("id,purchase_id,supplier_id,amount,payment_date,payment_method,reference,finance_transaction_id")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .not("finance_transaction_id", "is", null),
         supabase
           .from("uptrend_supplier_purchases")
           .select("id,supplier_id,product_name,description")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
         supabase
           .from("uptrend_suppliers")
           .select("id,name")
@@ -145,6 +169,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           .from("uptrend_supplier_purchase_batches")
           .select("id,supplier_id,total_amount,purchase_date,finance_transaction_id")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .not("finance_transaction_id", "is", null),
       ]);
 
@@ -160,31 +185,38 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
       ] = await Promise.all([
         supabase.from("sales")
           .select("id,total_selling,payment_method")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("expenses")
           .select("amount,payment_method")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("uptrend_sale_payments")
           .select("sale_id,amount,payment_method,created_at")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("uptrend_supplier_payments")
           .select("amount,payment_method")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("uptrend_sale_returns")
           .select("refund_amount,refund_method")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("uptrend_credit_debts")
           .select("id,sale_id")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("uptrend_credit_debt_payments")
           .select("debt_id,amount,payment_method,created_at,payment_date")
-          .eq("user_id", user.id),
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId),
 
         supabase.from("finance_settings")
           .select("opening_balance")
@@ -334,9 +366,9 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           0
         );
 
-      const cashOpeningBalance = Number(
-        cashFinanceResult.data?.opening_balance || 0
-      );
+      const cashOpeningBalance = selectedBranch.is_default
+        ? Number(cashFinanceResult.data?.opening_balance || 0)
+        : 0;
 
       const calculatedCash =
         cashOpeningBalance +
@@ -522,8 +554,12 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
   };
 
   useEffect(() => {
+    setTransactions([]);
+    setSelectedTransaction(null);
+    setOpeningBalance(0);
+    setAvailableCash(0);
     loadTransactions();
-  }, []);
+  }, [branchId]);
 
   const totals = useMemo(() => {
     const completed = transactions.filter(
@@ -767,6 +803,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           p_category: "cash_deposit",
           p_description: "Cash deposited into bank",
           p_reference: null,
+          p_branch_id: branchId,
         }
       );
 
@@ -844,6 +881,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           p_category: "cash_withdrawal",
           p_description: "Cash withdrawn from bank",
           p_reference: null,
+          p_branch_id: branchId,
         }
       );
 
@@ -932,6 +970,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           p_category: category.trim(),
           p_description: description?.trim() || null,
           p_reference: reference?.trim() || null,
+          p_branch_id: branchId,
         }
       );
 
@@ -1010,6 +1049,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           "id,product_name,quantity,selling_price,sale_date,payment_method,finance_transaction_id"
         )
         .eq("user_id", user.id)
+          .eq("branch_id", branchId)
         .eq("payment_method", "transfer")
         .is("finance_transaction_id", null)
         .order("created_at", {
@@ -1061,6 +1101,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
         {
           p_transaction_id: selectedTransaction.id,
           p_sale_id: selectedSale.id,
+          p_branch_id: branchId,
         }
       );
 
@@ -1157,6 +1198,7 @@ function Transactions({ onOpenSupplier, onOpenSale, onOpenExpense }) {
           p_category: category.trim(),
           p_description: description?.trim() || null,
           p_reference: reference?.trim() || null,
+          p_branch_id: branchId,
         }
       );
 

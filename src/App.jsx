@@ -214,6 +214,40 @@ function AppContent() {
   const [selectedBranchId, setSelectedBranchId] = useState("");
   const [branchLoading, setBranchLoading] = useState(false);
 
+  // Refresh the shared branch selector after branch management changes.
+  const refreshAppBranches = async () => {
+    const userId = supabaseUser?.id;
+    if (!userId) return;
+
+    const { data, error } = await supabase
+      .from("uptrend_branches")
+      .select("id,user_id,name,code,is_default,is_active")
+      .eq("user_id", userId)
+      .eq("is_active", true)
+      .order("is_default", { ascending: false })
+      .order("name", { ascending: true });
+
+    if (error) {
+      console.error("Failed to refresh app branches:", error);
+      return;
+    }
+
+    const loadedBranches = data || [];
+    setBranches(loadedBranches);
+
+    const currentBranch = loadedBranches.find(
+      (branch) => branch.id === selectedBranchId
+    );
+
+    const nextBranch =
+      currentBranch ||
+      loadedBranches.find((branch) => branch.is_default) ||
+      loadedBranches[0];
+
+    setSelectedBranchId(nextBranch?.id || "");
+  };
+
+
   const [appLocked, setAppLocked] = useState(false);
   const [welcomePopup, setWelcomePopup] = useState(null);
   const appLockBootUserRef = useRef(null);
@@ -1891,6 +1925,7 @@ const handlePaystackPayment = async () => {
       case "sales":
         return (
           <Sales
+            branchId={selectedBranchId}
             onEditSale={handleEditSale}
             saleToOpenId={saleToOpenId}
             onSaleOpenHandled={clearSaleToOpen}
@@ -1902,6 +1937,7 @@ const handlePaystackPayment = async () => {
       case "record":
         return (
           <RecordSale
+            branchId={selectedBranchId}
             onBack={goToDashboard}
             editingSale={editingSale}
             onEditComplete={() => {
@@ -1919,14 +1955,15 @@ const handlePaystackPayment = async () => {
         );
 
       case "expenses":
-        return (
-          <Expenses
-            expenseToOpenId={expenseToOpenId}
-            onExpenseOpenHandled={clearExpenseToOpen}
-            subscription={subscription}
-            onUpgrade={handleUpgrade}
-          />
-        );
+  return (
+    <Expenses
+      branchId={selectedBranchId}
+      expenseToOpenId={expenseToOpenId}
+      onExpenseOpenHandled={clearExpenseToOpen}
+      subscription={subscription}
+      onUpgrade={handleUpgrade}
+    />
+  );
 
       case "products":
         return (
@@ -1999,14 +2036,15 @@ const handlePaystackPayment = async () => {
           />
         );
 
-      case "transactions":
-        return (
-          <Transactions
-            onOpenSupplier={openSupplierProfile}
-            onOpenSale={openSaleRecord}
-            onOpenExpense={openExpenseRecord}
-          />
-        );
+case "transactions":
+  return (
+    <Transactions
+      branchId={selectedBranchId}
+      onOpenSupplier={openSupplierProfile}
+      onOpenSale={openSaleRecord}
+      onOpenExpense={openExpenseRecord}
+    />
+  );
 
       case "finance":
         return <Finance />;

@@ -12,7 +12,12 @@ import {
   registerAppLockDevice,
 } from "../lib/appLock";
 
-function Settings({ subscription, onLogout, userId }) {
+function Settings({
+  subscription,
+  onLogout,
+  userId,
+  onBranchesChanged,
+}) {
   const {
     themeMode,
     effectiveTheme,
@@ -32,6 +37,92 @@ function Settings({ subscription, onLogout, userId }) {
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMessage, setProfileMessage] = useState("");
   const [profileError, setProfileError] = useState("");
+
+  // Branch management
+  const [branches, setBranches] = useState([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchSaving, setBranchSaving] = useState(false);
+  const [branchError, setBranchError] = useState("");
+  const [branchMessage, setBranchMessage] = useState("");
+  const [branchForm, setBranchForm] = useState({
+    name: "", code: "", address: "", phone: "",
+  });
+
+  const loadBranches = async () => {
+    if (!userId) {
+      setBranches([]);
+      return;
+    }
+
+    setBranchesLoading(true);
+    setBranchError("");
+
+    const { data, error } = await supabase
+      .from("uptrend_branches")
+      .select("id,name,code,address,phone,is_default,is_active,created_at")
+      .eq("user_id", userId)
+      .order("is_default", { ascending: false })
+      .order("name", { ascending: true });
+
+    if (error) {
+      setBranchError(error.message || "Unable to load branches.");
+      setBranches([]);
+    } else {
+      setBranches(data || []);
+    }
+
+    setBranchesLoading(false);
+  };
+
+  useEffect(() => {
+    loadBranches();
+  }, [userId]);
+
+  const handleCreateBranch = async (event) => {
+    event.preventDefault();
+
+    const name = branchForm.name.trim();
+    const code = branchForm.code.trim();
+
+    if (!userId || !name) {
+      setBranchError("Please enter a branch name.");
+      return;
+    }
+
+    setBranchSaving(true);
+    setBranchError("");
+    setBranchMessage("");
+
+    const { error } = await supabase
+      .from("uptrend_branches")
+      .insert({
+        user_id: userId,
+        name,
+        code: code || null,
+        address: branchForm.address.trim() || null,
+        phone: branchForm.phone.trim() || null,
+        is_default: branches.length === 0,
+        is_active: true,
+      });
+
+    if (error) {
+      setBranchError(error.message || "Unable to create branch.");
+    } else {
+      setBranchForm({ name: "", code: "", address: "", phone: "" });
+      setBranchMessage(
+        branches.length === 0
+          ? "Branch created and set as your default branch."
+          : "Branch created successfully."
+      );
+      await loadBranches();
+      if (onBranchesChanged) {
+        await onBranchesChanged();
+      }
+    }
+
+    setBranchSaving(false);
+  };
+
 const [appLockSettings, setAppLockSettings] = useState(null);
 const [appLockPin, setAppLockPin] = useState("");
 const [confirmAppLockPin, setConfirmAppLockPin] = useState("");
@@ -916,6 +1007,20 @@ const handleDisableAppLock = async () => {
           </button>
 
           <button
+            className={`settings-nav-item ${
+              activeSection === "branches" ? "active" : ""
+            }`}
+            type="button"
+            onClick={() => setActiveSection("branches")}
+          >
+            <span>⌂</span>
+            <div>
+              <strong>Branches</strong>
+              <small>Manage business locations</small>
+            </div>
+          </button>
+
+          <button
             className={`settings-nav-item settings-backup-nav ${
               activeSection === "backups"
                 ? "active"
@@ -949,6 +1054,146 @@ const handleDisableAppLock = async () => {
             <BackupCenter
               subscription={subscription}
             />
+          ) : activeSection === "branches" ? (
+            <section className="settings-card branch-management">
+              <div className="settings-card-header">
+                <div>
+                  <span className="settings-section-label">BUSINESS</span>
+                  <h3>Branch management</h3>
+                  <p>
+                    Create and manage the different locations
+                    belonging to your business.
+                  </p>
+                </div>
+              </div>
+
+              <form className="branch-create-form" onSubmit={handleCreateBranch}>
+                <h4>Add a new branch</h4>
+
+                <div className="branch-form-grid">
+                  <label>
+                    <span>Branch name *</span>
+                    <input
+                      type="text"
+                      value={branchForm.name}
+                      onChange={(event) => setBranchForm((current) => ({
+                        ...current, name: event.target.value,
+                      }))}
+                      placeholder="e.g. Ikeja Branch"
+                      required
+                    />
+                  </label>
+
+                  <label>
+                    <span>Branch code</span>
+                    <input
+                      type="text"
+                      value={branchForm.code}
+                      onChange={(event) => setBranchForm((current) => ({
+                        ...current, code: event.target.value,
+                      }))}
+                      placeholder="e.g. IKJ001"
+                    />
+                  </label>
+
+                  <label>
+                    <span>Address</span>
+                    <input
+                      type="text"
+                      value={branchForm.address}
+                      onChange={(event) => setBranchForm((current) => ({
+                        ...current, address: event.target.value,
+                      }))}
+                      placeholder="Branch address"
+                    />
+                  </label>
+
+                  <label>
+                    <span>Phone number</span>
+                    <input
+                      type="tel"
+                      value={branchForm.phone}
+                      onChange={(event) => setBranchForm((current) => ({
+                        ...current, phone: event.target.value,
+                      }))}
+                      placeholder="Branch phone number"
+                    />
+                  </label>
+                </div>
+
+                {branchError && (
+                  <div className="settings-form-error">{branchError}</div>
+                )}
+
+                {branchMessage && (
+                  <div className="settings-note branch-success">
+                    <span>✓</span><p>{branchMessage}</p>
+                  </div>
+                )}
+
+                <button
+                  className="branch-submit-button"
+                  type="submit"
+                  disabled={branchSaving || !userId}
+                >
+                  {branchSaving ? "Creating branch..." : "Create branch"}
+                </button>
+              </form>
+
+              <div className="branch-list-section">
+                <div className="branch-list-heading">
+                  <div>
+                    <h4>Your branches</h4>
+                    <p>Locations registered under your account.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={loadBranches}
+                    disabled={branchesLoading}
+                  >
+                    {branchesLoading ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+
+                {branchesLoading ? (
+                  <div className="settings-note">
+                    <span>i</span><p>Loading your branches...</p>
+                  </div>
+                ) : branches.length === 0 ? (
+                  <div className="settings-note">
+                    <span>i</span><p>No branches have been created yet.</p>
+                  </div>
+                ) : (
+                  <div className="branch-list">
+                    {branches.map((branch) => (
+                      <div className="branch-list-item" key={branch.id}>
+                        <div className="branch-list-icon">⌂</div>
+                        <div className="branch-list-details">
+                          <strong>{branch.name}</strong>
+                          <small>
+                            {branch.code || "No branch code"}
+                            {branch.address ? ` · ${branch.address}` : ""}
+                          </small>
+                          {branch.phone && <small>{branch.phone}</small>}
+                        </div>
+                        <div className="branch-list-status">
+                          {branch.is_default && (
+                            <span className="branch-default-label">Default</span>
+                          )}
+                          <span className={
+                            branch.is_active
+                              ? "branch-active-label"
+                              : "branch-inactive-label"
+                          }>
+                            {branch.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
           ) : activeSection === "profile" ? (
             <section className="settings-card">
 

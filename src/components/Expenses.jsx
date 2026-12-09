@@ -42,6 +42,7 @@ function getSavedExpenseDraft() {
 }
 
 function Expenses({
+  branchId,
   expenseToOpenId,
   onExpenseOpenHandled,
   subscription,
@@ -89,7 +90,10 @@ function Expenses({
     return [createEmptyExpense(getToday())];
   });
 
-  const [editingId, setEditingId] = useState(null);
+  const [editingId, setEditingId] = useState(() => {
+    const draft = getSavedExpenseDraft();
+    return draft?.showForm && draft?.editingId ? draft.editingId : null;
+  });
 
   const [showForm, setShowForm] = useState(() => {
     const draft = getSavedExpenseDraft();
@@ -98,7 +102,8 @@ function Expenses({
   });
 
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [savedMessage, setSavedMessage] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
   const [recurringExpenses, setRecurringExpenses] = useState([]);
   const [loadingRecurringExpenses, setLoadingRecurringExpenses] =
@@ -183,6 +188,13 @@ function Expenses({
     const loadExpenses = async () => {
       setLoadingExpenses(true);
       setError("");
+      setExpenses([]);
+      setAvailableDebits([]);
+
+      if (!branchId) {
+        setLoadingExpenses(false);
+        return;
+      }
 
       try {
         const {
@@ -203,13 +215,14 @@ function Expenses({
 
         if (!navigator.onLine) {
           const [cachedExpenses, cachedDebits] = await Promise.all([
-            getCachedRecords("expenses", user.id),
-            getCachedRecords("expenseDebits", user.id),
+            getCachedRecords("expenses", user.id, branchId),
+            getCachedRecords("expenseDebits", user.id, branchId),
           ]);
 
           if (mounted) {
             setExpenses(cachedExpenses.map((expense) => ({
               id: expense.id,
+              branch_id: expense.branch_id,
               date: expense.expense_date,
               name: expense.name,
               category: expense.category || "General",
@@ -245,12 +258,14 @@ function Expenses({
             .from("expenses")
             .select("*")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .order("created_at", { ascending: false }),
 
           supabase
             .from("uptrend_finance_transactions")
             .select("id,type,amount,status,description,category,reference,created_at")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .eq("type", "debit")
             .eq("status", "completed")
             .order("created_at", { ascending: false }),
@@ -259,24 +274,28 @@ function Expenses({
             .from("uptrend_sale_payments")
             .select("finance_transaction_id")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .not("finance_transaction_id", "is", null),
 
           supabase
             .from("uptrend_supplier_payments")
             .select("finance_transaction_id")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .not("finance_transaction_id", "is", null),
 
           supabase
             .from("uptrend_supplier_purchase_batches")
             .select("finance_transaction_id")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .not("finance_transaction_id", "is", null),
 
           supabase
             .from("uptrend_sale_returns")
             .select("refund_finance_transaction_id")
             .eq("user_id", user.id)
+            .eq("branch_id", branchId)
             .not("refund_finance_transaction_id", "is", null),
         ]);
 
@@ -317,8 +336,8 @@ function Expenses({
         );
 
         const cacheResults = await Promise.allSettled([
-          saveCachedRecords("expenses", user.id, expensesResult.data || []),
-          saveCachedRecords("expenseDebits", user.id, availableDebitRecords),
+          saveCachedRecords("expenses", user.id, expensesResult.data || [], branchId),
+          saveCachedRecords("expenseDebits", user.id, availableDebitRecords, branchId),
         ]);
 
         cacheResults.forEach((result) => {
@@ -331,6 +350,7 @@ function Expenses({
           setExpenses(
             (expensesResult.data || []).map((expense) => ({
               id: expense.id,
+              branch_id: expense.branch_id,
               date: expense.expense_date,
               name: expense.name,
               category: expense.category || "General",
@@ -373,10 +393,12 @@ function Expenses({
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [branchId]);
 
   useEffect(() => {
-    if (!isBusiness) {
+    if (!isBusiness || !branchId) {
+      setRecurringExpenses([]);
+      setLoadingRecurringExpenses(false);
       setRecurringExpenses([]);
       return;
     }
@@ -400,7 +422,8 @@ function Expenses({
         if (!navigator.onLine) {
           const cachedRecurring = await getCachedRecords(
             "recurringExpenses",
-            user.id
+            user.id,
+            branchId
           );
 
           if (mounted) {
@@ -420,6 +443,7 @@ function Expenses({
           .from("uptrend_recurring_expenses")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("next_due_date", {
             ascending: true,
           });
@@ -429,7 +453,7 @@ function Expenses({
         }
 
         const cacheResult = await Promise.allSettled([
-          saveCachedRecords("recurringExpenses", user.id, data || []),
+          saveCachedRecords("recurringExpenses", user.id, data || [], branchId),
         ]);
 
         if (cacheResult[0].status === "rejected") {
@@ -462,7 +486,7 @@ function Expenses({
     return () => {
       mounted = false;
     };
-  }, [isBusiness]);
+  }, [isBusiness, branchId]);
 
   useEffect(() => {
     if (!expenseToOpenId || loadingExpenses) return;
@@ -501,6 +525,11 @@ function Expenses({
 
   useEffect(() => {
     try {
+      if (!showForm && !editingId) {
+        sessionStorage.removeItem("uptrend_expense_draft");
+        return;
+      }
+
       sessionStorage.setItem(
         "uptrend_expense_draft",
         JSON.stringify({
@@ -847,7 +876,7 @@ const resetExpenseFilters = () => {
     }
 
     setError("");
-    setSaved(false);
+    setSavedMessage("");
   };
 
   const addExpense = () => {
@@ -857,7 +886,7 @@ const resetExpenseFilters = () => {
     ]);
 
     setError("");
-    setSaved(false);
+    setSavedMessage("");
   };
 
   const removeExpenseRow = (index) => {
@@ -872,7 +901,7 @@ const resetExpenseFilters = () => {
     );
 
     setError("");
-    setSaved(false);
+    setSavedMessage("");
   };
 
   const resetForm = () => {
@@ -883,7 +912,7 @@ const resetExpenseFilters = () => {
     setEditingId(null);
     setShowForm(false);
     setError("");
-    setSaved(false);
+    setSavedMessage("");
   };
 
   const startNewExpenseSession = () => {
@@ -895,35 +924,12 @@ const resetExpenseFilters = () => {
 
     setShowForm(true);
     setError("");
-    setSaved(false);
+    setSavedMessage("");
 
     window.scrollTo({
       top: 0,
       behavior: "smooth",
     });
-  };
-
-  const getNextRecurringDate = (
-    startDate,
-    frequency
-  ) => {
-    const date = new Date(`${startDate}T00:00:00`);
-
-    if (frequency === "daily") {
-      date.setDate(date.getDate() + 1);
-    } else if (frequency === "weekly") {
-      date.setDate(date.getDate() + 7);
-    } else if (frequency === "monthly") {
-      date.setMonth(date.getMonth() + 1);
-    } else if (frequency === "yearly") {
-      date.setFullYear(date.getFullYear() + 1);
-    }
-
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-
-    return `${year}-${month}-${day}`;
   };
 
   const updateRecurringField = (
@@ -976,7 +982,7 @@ const resetExpenseFilters = () => {
       return;
     }
 
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       setRecurringError(
         "Please enter a valid recurring expense amount."
       );
@@ -996,12 +1002,17 @@ const resetExpenseFilters = () => {
         );
         return;
       }
+      if (!branchId) {
+        setRecurringError("Select a branch before saving this recurring expense.");
+        return;
+      }
 
       const { data, error: insertError } =
         await supabase
           .from("uptrend_recurring_expenses")
           .insert({
             user_id: user.id,
+            branch_id: branchId,
             name,
             category:
               recurringForm.category || "General",
@@ -1044,7 +1055,8 @@ const resetExpenseFilters = () => {
 
       setShowRecurringForm(false);
 
-      await logAudit({
+      try {
+        await logAudit({
         action: "recurring_expense_created",
         category: "expenses",
         description: `Created recurring expense: ${data.name}`,
@@ -1065,6 +1077,9 @@ const resetExpenseFilters = () => {
           destination: `Expense: ${data.name}`,
         },
       });
+      } catch (auditError) {
+        console.warn("Recurring expense audit log failed:", auditError);
+      }
     } catch (saveError) {
       console.error(
         "Recurring expense save error:",
@@ -1084,6 +1099,11 @@ const resetExpenseFilters = () => {
     }
 
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user || !branchId) {
+        throw new Error("Select a branch and sign in before updating this recurring expense.");
+      }
+
       const { data, error: updateError } =
         await supabase
           .from("uptrend_recurring_expenses")
@@ -1091,6 +1111,8 @@ const resetExpenseFilters = () => {
             active: !recurringExpense.active,
           })
           .eq("id", recurringExpense.id)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .select("*")
           .single();
 
@@ -1106,7 +1128,8 @@ const resetExpenseFilters = () => {
         )
       );
 
-      await logAudit({
+      try {
+        await logAudit({
         action: data.active
           ? "recurring_expense_resumed"
           : "recurring_expense_paused",
@@ -1128,6 +1151,9 @@ const resetExpenseFilters = () => {
           source: "Recurring expenses",
         },
       });
+      } catch (auditError) {
+        console.warn("Recurring expense audit log failed:", auditError);
+      }
     } catch (updateError) {
       console.error(
         "Recurring expense update error:",
@@ -1159,11 +1185,17 @@ const resetExpenseFilters = () => {
     }
 
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user || !branchId) {
+        throw new Error("Select a branch and sign in before deleting this recurring expense.");
+      }
       const { error: deleteError } =
         await supabase
           .from("uptrend_recurring_expenses")
           .delete()
-          .eq("id", id);
+          .eq("id", id)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId);
 
       if (deleteError) {
         throw deleteError;
@@ -1176,7 +1208,8 @@ const resetExpenseFilters = () => {
       );
 
       if (recurringExpense) {
-        await logAudit({
+        try {
+          await logAudit({
           action: "recurring_expense_deleted",
           category: "expenses",
           description: `Deleted recurring expense: ${recurringExpense.name}`,
@@ -1196,6 +1229,9 @@ const resetExpenseFilters = () => {
             source: "Recurring expenses",
           },
         });
+        } catch (auditError) {
+          console.warn("Recurring expense audit log failed:", auditError);
+        }
       }
     } catch (deleteError) {
       console.error(
@@ -1211,11 +1247,10 @@ const resetExpenseFilters = () => {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (isSaving) return;
 
     setError("");
-    setSaved(false);
-
-    const wasEditing = Boolean(editingId);
+    setSavedMessage("");
 
     const hasRestrictedHistoricalDate =
       expenseForms.some(
@@ -1249,7 +1284,7 @@ const resetExpenseFilters = () => {
 
       if (
         !Number.isFinite(amount) ||
-        amount < 0
+        amount <= 0
       ) {
         setError(
           "Please enter a valid expense amount."
@@ -1262,15 +1297,27 @@ const resetExpenseFilters = () => {
         (item) => item.id === editingId
       );
 
+      if (!existingExpense) {
+        setError("This expense is no longer available. Refresh the page and try again.");
+        return;
+      }
+
       const updatedExpense = {
+        ...existingExpense,
         id: editingId,
+        branch_id: branchId,
         date: form.date,
         name: form.name.trim(),
         category: form.category,
         amount,
         note: form.note.trim(),
+        paymentMethod: form.paymentMethod || "cash",
+financeTransactionId:
+  form.paymentMethod === "transfer"
+    ? form.financeTransactionId || null
+    : null,
         createdAt:
-          existingExpense?.createdAt ||
+          existingExpense.createdAt ||
           new Date().toISOString(),
       };
 
@@ -1285,8 +1332,14 @@ const resetExpenseFilters = () => {
           );
           return;
         }
+        if (!branchId) {
+          setError("Select a branch before updating this expense.");
+          return;
+        }
 
-        const { error: updateError } =
+        setIsSaving(true);
+
+        const { data: updatedRow, error: updateError } =
           await supabase
             .from("expenses")
             .update({
@@ -1295,12 +1348,21 @@ const resetExpenseFilters = () => {
   category: updatedExpense.category,
   note: updatedExpense.note,
   expense_date: updatedExpense.date,
+  payment_method: form.paymentMethod || "cash",
+  finance_transaction_id:
+    form.paymentMethod === "transfer"
+      ? form.financeTransactionId || null
+      : null,
 })
             .eq("id", editingId)
-            .eq("user_id", user.id);
+            .eq("user_id", user.id)
+            .eq("branch_id", branchId)
+            .select("id")
+            .maybeSingle();
 
-        if (updateError) {
-          throw updateError;
+        if (updateError) throw updateError;
+        if (!updatedRow) {
+          throw new Error("This expense could not be found or updated. Refresh and try again.");
         }
 
         setExpenses((current) =>
@@ -1311,7 +1373,8 @@ const resetExpenseFilters = () => {
           )
         );
 
-        await logAudit({
+        try {
+          await logAudit({
           action: "expense_updated",
           category: "expenses",
           description: `Updated expense: ${updatedExpense.name}`,
@@ -1337,6 +1400,9 @@ const resetExpenseFilters = () => {
             destination: `Expense: ${updatedExpense.name}`,
           },
         });
+        } catch (auditError) {
+          console.warn("Expense update audit log failed:", auditError);
+        }
       } catch (saveError) {
         console.error(
           "Expense update error:",
@@ -1346,10 +1412,12 @@ const resetExpenseFilters = () => {
         setError(
           "We couldn't update this expense. Please try again."
         );
+        setIsSaving(false);
 
         return;
       }
 
+      setIsSaving(false);
       setBatchDate(form.date);
 
       setEditingId(null);
@@ -1358,7 +1426,8 @@ const resetExpenseFilters = () => {
         createEmptyExpense(form.date),
       ]);
 
-      setSaved(true);
+      setShowForm(false);
+      setSavedMessage("Expense updated successfully.");
 
       try {
         sessionStorage.removeItem(
@@ -1392,7 +1461,7 @@ const resetExpenseFilters = () => {
 
         return (
           !Number.isFinite(amount) ||
-          amount < 0
+          amount <= 0
         );
       });
 
@@ -1436,8 +1505,8 @@ const resetExpenseFilters = () => {
       return;
     }
 
-    const savedExpenseCount =
-      expenseForms.length;
+    const totalToSave = expenseForms.length;
+    setIsSaving(true);
 
     try {
       const {
@@ -1445,120 +1514,164 @@ const resetExpenseFilters = () => {
       } = await supabase.auth.getUser();
 
       if (!user) {
+        setError("Your session has expired. Please sign in again.");
+        return;
+      }
+      if (!branchId) {
+        setError("Select a branch before saving expenses.");
+        return;
+      }
+
+      const committedExpenses = [];
+      const committedDebitIds = [];
+      const failedRows = [];
+      let rowError = null;
+
+      for (let index = 0; index < expenseForms.length; index += 1) {
+        const form = expenseForms[index];
+
+        try {
+          const { data: expenseId, error: rpcError } =
+            await supabase.rpc("record_uptrend_expense", {
+              p_name: form.name.trim(),
+              p_amount: Number(form.amount),
+              p_category: form.category,
+              p_note: form.note.trim(),
+              p_expense_date: form.date,
+              p_payment_method: form.paymentMethod || "cash",
+              p_finance_transaction_id:
+                (form.paymentMethod || "cash") === "transfer"
+                  ? form.financeTransactionId
+                  : null,
+              p_branch_id: branchId,
+            });
+
+          if (rpcError) throw rpcError;
+          if (!expenseId) throw new Error("The expense save did not return a record ID.");
+
+          // The RPC has committed this row. Keep a local representation immediately;
+          // a later fetch or audit failure must never cause this row to be resubmitted.
+          let mappedExpense = {
+            id: expenseId,
+            branch_id: branchId,
+            date: form.date,
+            name: form.name.trim(),
+            category: form.category || "General",
+            amount: Number(form.amount),
+            note: form.note.trim(),
+            paymentMethod: form.paymentMethod || "cash",
+            financeTransactionId:
+              (form.paymentMethod || "cash") === "transfer"
+                ? form.financeTransactionId
+                : null,
+            createdAt: new Date().toISOString(),
+          };
+
+          committedExpenses.push(mappedExpense);
+          if (mappedExpense.financeTransactionId) {
+            committedDebitIds.push(mappedExpense.financeTransactionId);
+          }
+
+          const { data: insertedExpense, error: fetchError } = await supabase
+            .from("expenses")
+            .select("*")
+            .eq("id", expenseId)
+            .eq("user_id", user.id)
+            .eq("branch_id", branchId)
+            .maybeSingle();
+
+          if (!fetchError && insertedExpense) {
+            mappedExpense = {
+              id: insertedExpense.id,
+              branch_id: insertedExpense.branch_id,
+              date: insertedExpense.expense_date,
+              name: insertedExpense.name,
+              category: insertedExpense.category || "General",
+              amount: Number(insertedExpense.amount || 0),
+              note: insertedExpense.note || "",
+              paymentMethod: insertedExpense.payment_method || "cash",
+              financeTransactionId: insertedExpense.finance_transaction_id || null,
+              createdAt: insertedExpense.created_at,
+            };
+            committedExpenses[committedExpenses.length - 1] = mappedExpense;
+          } else if (fetchError) {
+            console.warn("Saved expense details could not be refreshed:", fetchError);
+          }
+
+          try {
+            await logAudit({
+              action: "expense_recorded",
+              category: "expenses",
+              description: `Recorded expense: ${mappedExpense.name}`,
+              entityType: "expense",
+              entityId: mappedExpense.id,
+              amount: mappedExpense.amount,
+              currency: "NGN",
+              details: {
+                name: mappedExpense.name,
+                category: mappedExpense.category,
+                date: mappedExpense.date,
+                note: mappedExpense.note,
+                paymentMethod: mappedExpense.paymentMethod,
+                financeTransactionId: mappedExpense.financeTransactionId,
+                linked: Boolean(mappedExpense.financeTransactionId),
+                linkStatus: mappedExpense.financeTransactionId ? "linked" : "not_linked",
+                relation: mappedExpense.financeTransactionId
+                  ? "expense_to_finance_transaction"
+                  : null,
+                source: mappedExpense.financeTransactionId
+                  ? "Finance transaction"
+                  : "Business funds",
+                destination: `Expense: ${mappedExpense.name}`,
+              },
+            });
+          } catch (auditError) {
+            console.warn("Expense audit log failed after save:", auditError);
+          }
+        } catch (saveError) {
+          rowError = saveError;
+          failedRows.push(...expenseForms.slice(index));
+          break;
+        }
+      }
+
+      if (committedExpenses.length > 0) {
+        setExpenses((current) => [...committedExpenses, ...current]);
+        if (committedDebitIds.length > 0) {
+          const committedSet = new Set(committedDebitIds);
+          setAvailableDebits((current) =>
+            current.filter((transaction) => !committedSet.has(transaction.id))
+          );
+        }
+      }
+
+      if (failedRows.length > 0) {
+        setExpenseForms(failedRows);
+        setShowForm(true);
+        setSavedMessage(
+          `${committedExpenses.length} of ${totalToSave} expenses saved. The remaining ${failedRows.length} row(s) are still in the form.`
+        );
         setError(
-          "Your session has expired. Please sign in again."
+          `Expense ${committedExpenses.length + 1} could not be saved: ${rowError?.message || "Please try again."} Only the unsaved rows remain in the form. If the connection was interrupted during saving, check Expense History before retrying.`
         );
         return;
       }
 
-      const mappedExpenses = [];
-
-      for (const form of expenseForms) {
-        const { data: expenseId, error: rpcError } =
-          await supabase.rpc("record_uptrend_expense", {
-            p_name: form.name.trim(),
-            p_amount: Number(form.amount),
-            p_category: form.category,
-            p_note: form.note.trim(),
-            p_expense_date: form.date,
-            p_payment_method: form.paymentMethod || "cash",
-            p_finance_transaction_id:
-              (form.paymentMethod || "cash") === "transfer"
-                ? form.financeTransactionId
-                : null,
-          });
-
-        if (rpcError) {
-          throw rpcError;
-        }
-
-        const {
-          data: insertedExpense,
-          error: fetchError,
-        } = await supabase
-          .from("expenses")
-          .select("*")
-          .eq("id", expenseId)
-          .single();
-
-        if (fetchError) {
-          throw fetchError;
-        }
-
-        mappedExpenses.push({
-          id: insertedExpense.id,
-          date: insertedExpense.expense_date,
-          name: insertedExpense.name,
-          category: insertedExpense.category || "General",
-          amount: Number(insertedExpense.amount || 0),
-          note: insertedExpense.note || "",
-          paymentMethod: insertedExpense.payment_method || "cash",
-          financeTransactionId:
-            insertedExpense.finance_transaction_id || null,
-          createdAt: insertedExpense.created_at,
-        });
-
-        await logAudit({
-          action: "expense_recorded",
-          category: "expenses",
-          description: `Recorded expense: ${insertedExpense.name}`,
-          entityType: "expense",
-          entityId: insertedExpense.id,
-          amount: Number(insertedExpense.amount || 0),
-          currency: "NGN",
-          details: {
-            name: insertedExpense.name,
-            category: insertedExpense.category || "General",
-            date: insertedExpense.expense_date,
-            note: insertedExpense.note || "",
-            paymentMethod: insertedExpense.payment_method || "cash",
-            financeTransactionId:
-              insertedExpense.finance_transaction_id || null,
-            linked: Boolean(insertedExpense.finance_transaction_id),
-            linkStatus: insertedExpense.finance_transaction_id ? "linked" : "not_linked",
-            relation: insertedExpense.finance_transaction_id
-              ? "expense_to_finance_transaction"
-              : null,
-            source: insertedExpense.finance_transaction_id
-              ? "Finance transaction"
-              : "Business funds",
-            destination: `Expense: ${insertedExpense.name}`,
-          },
-        });
-      }
-
-      setExpenses((current) => [
-        ...mappedExpenses,
-        ...current,
-      ]);
+      setExpenseForms([createEmptyExpense(batchDate)]);
+      setEditingId(null);
+      setShowForm(false);
+      setSavedMessage(
+        `${formatNumber(committedExpenses.length)} expense${committedExpenses.length === 1 ? "" : "s"} saved successfully.`
+      );
+      try {
+        sessionStorage.removeItem("uptrend_expense_draft");
+      } catch {}
     } catch (saveError) {
-      console.error(
-        "Expense save error:",
-        saveError
-      );
-
-      setError(
-        saveError?.message ||
-        "We couldn't save the expenses. Please try again."
-      );
-
-      return;
+      console.error("Expense save error:", saveError);
+      setError(saveError?.message || "We couldn't save the expenses. Please try again.");
+    } finally {
+      setIsSaving(false);
     }
-
-    setExpenseForms([
-      createEmptyExpense(batchDate),
-    ]);
-
-    setEditingId(null);
-    setShowForm(false);
-
-    setSaved(true);
-
-    try {
-      sessionStorage.removeItem(
-        "uptrend_expense_draft"
-      );
-    } catch {}
   };
 
   const handleEdit = (expense) => {
@@ -1580,7 +1693,7 @@ const resetExpenseFilters = () => {
     setEditingId(expense.id);
     setShowForm(true);
     setError("");
-    setSaved(false);
+    setSavedMessage("");
 
     window.scrollTo({
       top: 0,
@@ -1616,10 +1729,15 @@ const resetExpenseFilters = () => {
         );
         return;
       }
+      if (!branchId) {
+        setError("Select a branch before deleting this expense.");
+        return;
+      }
 
       const { error: deleteError } =
         await supabase.rpc("delete_uptrend_expense", {
           p_expense_id: id,
+          p_branch_id: branchId,
         });
 
       if (deleteError) {
@@ -1632,7 +1750,8 @@ const resetExpenseFilters = () => {
         )
       );
 
-      await logAudit({
+      try {
+        await logAudit({
         action: "expense_deleted",
         category: "expenses",
         description: `Deleted expense: ${expense.name}`,
@@ -1658,6 +1777,9 @@ const resetExpenseFilters = () => {
           destination: `Expense: ${expense.name}`,
         },
       });
+      } catch (auditError) {
+        console.warn("Expense delete audit log failed:", auditError);
+      }
     } catch (deleteError) {
       console.error(
         "Expense delete error:",
@@ -1725,6 +1847,22 @@ const resetExpenseFilters = () => {
           Record Expense
         </button>
       </div>
+
+      {savedMessage && (
+        <div
+          role="status"
+          style={{
+            margin: "16px 0",
+            padding: "12px 14px",
+            borderRadius: "12px",
+            background: "rgba(22, 163, 74, 0.08)",
+            color: "#16a34a",
+            fontWeight: "600",
+          }}
+        >
+          ✓ {savedMessage}
+        </div>
+      )}
 
       {!isBusiness && (
         <BusinessBenefitsBanner
@@ -2030,10 +2168,10 @@ const resetExpenseFilters = () => {
 
                           <input
                             type="number"
-                            min="0"
-                            step="1"
+                            min="0.01"
+                            step="0.01"
                             placeholder="0"
-                            disabled={Boolean(editingId)}
+
                             value={
                               expense.amount
                             }
@@ -2052,7 +2190,7 @@ const resetExpenseFilters = () => {
                         <span>Payment method</span>
                         <select
                           value={expense.paymentMethod || "cash"}
-                          disabled={Boolean(editingId)}
+
                           onChange={(event) =>
                             updateExpenseField(
                               index,
@@ -2071,7 +2209,7 @@ const resetExpenseFilters = () => {
                           <span>Matching bank debit</span>
                           <select
                             value={expense.financeTransactionId || ""}
-                            disabled={Boolean(editingId)}
+
                             onChange={(event) =>
                               updateExpenseField(
                                 index,
@@ -2156,29 +2294,6 @@ const resetExpenseFilters = () => {
               </div>
             )}
 
-            {saved && (
-              <div
-                style={{
-                  marginTop: "16px",
-                  padding: "12px 14px",
-                  borderRadius: "12px",
-                  background:
-                    "rgba(22, 163, 74, 0.08)",
-                  color: "#16a34a",
-                  fontWeight: "600",
-                }}
-              >
-                ✓{" "}
-                {wasEditing
-                  ? "Expense updated successfully."
-                  : `${formatNumber(savedExpenseCount)} expense${
-                      savedExpenseCount ===
-                      1
-                        ? ""
-                        : "s"
-                    } saved successfully.`}
-              </div>
-            )}
 
             <div className="expense-form-footer">
               <p>
@@ -2217,8 +2332,9 @@ const resetExpenseFilters = () => {
                 <button
                   type="submit"
                   className="expense-save"
+                  disabled={isSaving}
                 >
-                  {editingId
+                  {isSaving ? "Saving..." : editingId
                     ? "Update Expense"
                     : `Save All Expenses${
                         expenseForms.length >
@@ -2577,8 +2693,8 @@ const resetExpenseFilters = () => {
 
                     <input
                       type="number"
-                      min="0"
-                      step="1"
+                      min="0.01"
+                      step="0.01"
                       placeholder="0"
                       value={recurringForm.amount}
                       onChange={(event) =>
@@ -3026,6 +3142,7 @@ const resetExpenseFilters = () => {
                       <td>
                         <div className="expense-actions">
                           <button
+                            type="button"
                             onClick={() =>
                               handleEdit(
                                 expense
@@ -3036,6 +3153,7 @@ const resetExpenseFilters = () => {
                           </button>
 
                           <button
+                            type="button"
                             className="expense-delete"
                             onClick={() =>
                               handleDelete(
