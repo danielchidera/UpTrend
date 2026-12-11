@@ -1880,6 +1880,9 @@ const handlePaystackPayment = async () => {
   if (
     !protectedPaths.includes(
       location.pathname
+    ) &&
+    !publicPaths.includes(
+      location.pathname
     )
   ) {
     /*
