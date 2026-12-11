@@ -383,7 +383,6 @@ function SmartAlerts({
       }
     };
 
-    setNotificationsLoaded(false);
     loadDatabaseNotifications();
 
     return () => {
@@ -525,160 +524,227 @@ function SmartAlerts({
   /* =======================================================
      SUPABASE REALTIME SUBSCRIPTION
 
-     IMPORTANT:
-     This is separate from data loading.
-
-     We do NOT recreate the realtime channel every
-     time refreshKey changes.
+     Notification events update the centre directly.
+     Other business events refresh calculated Smart Alerts.
   ======================================================= */
 
   useEffect(() => {
     let active = true;
     let channel = null;
 
-    const setupRealtime =
-      async () => {
-        try {
-          const {
-            data: { user },
-          } =
-            await supabase.auth.getUser();
+    const setupRealtime = async () => {
+      try {
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser();
 
+        if (error) throw error;
+
+        if (!active || !user) return;
+
+        const isCurrentBranchNotification = (row) =>
+          Boolean(
+            row &&
+            row.user_id === user.id &&
+            row.branch_id === branchId
+          );
+
+        const upsertNotification = (notification) => {
           if (
             !active ||
-            !user
+            !isCurrentBranchNotification(notification) ||
+            notification.status !== "active"
           ) {
             return;
           }
 
-          channel =
-            supabase
-              .channel(
-                `smart-alerts-${user.id}`
-              )
+          setDatabaseNotifications((previous) => {
+            const next = [
+              notification,
+              ...previous.filter(
+                (item) => item.id !== notification.id
+              ),
+            ];
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table: "products",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
+            return next
+              .sort(
+                (a, b) =>
+                  new Date(b.created_at || 0) -
+                  new Date(a.created_at || 0)
               )
+              .slice(0, 100);
+          });
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table:
-                    "uptrend_supplier_purchases",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
-              )
+          setNotificationsLoaded(true);
+        };
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table:
-                    "uptrend_supplier_payments",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
-              )
+        const handleNotificationChange = (payload) => {
+          if (!active) return;
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table:
-                    "uptrend_inventory_activity",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
-              )
+          const eventType = payload.eventType;
+          const newRow = payload.new;
+          const oldRow = payload.old;
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table: "sales",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
-              )
+          if (eventType === "INSERT") {
+            if (
+              isCurrentBranchNotification(newRow) &&
+              newRow.status === "active"
+            ) {
+              upsertNotification(newRow);
+            }
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table: "expenses",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setRefreshKey(
-                    (value) =>
-                      value + 1
-                  );
-                }
-              )
+            return;
+          }
 
-              .on(
-                "postgres_changes",
-                {
-                  event: "*",
-                  schema: "public",
-                  table: "uptrend_notifications",
-                  filter: `user_id=eq.${user.id}`,
-                },
-                () => {
-                  setNotificationRefreshKey(
-                    (value) => value + 1
-                  );
-                }
-              )
+          if (eventType === "UPDATE") {
+            if (!newRow?.id) return;
 
-              .subscribe();
-        } catch (error) {
-          console.error(
-            "Smart Alerts realtime error:",
-            error
+            if (
+              isCurrentBranchNotification(newRow) &&
+              newRow.status === "active"
+            ) {
+              upsertNotification(newRow);
+            } else {
+              // Also removes a record if it was moved out
+              // of this branch or is no longer active.
+              setDatabaseNotifications((previous) =>
+                previous.filter(
+                  (item) => item.id !== newRow.id
+                )
+              );
+            }
+
+            return;
+          }
+
+          if (eventType === "DELETE") {
+            if (oldRow?.id) {
+              setDatabaseNotifications((previous) =>
+                previous.filter(
+                  (item) => item.id !== oldRow.id
+                )
+              );
+            }
+          }
+        };
+
+        channel = supabase
+          .channel(
+            `smart-alerts-${user.id}-${branchId || "no-branch"}`
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "products",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "uptrend_supplier_purchases",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "uptrend_supplier_payments",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "uptrend_inventory_activity",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "sales",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          )
+
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "expenses",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              if (active) {
+                setRefreshKey((value) => value + 1);
+              }
+            }
+          );
+
+        if (branchId) {
+          channel.on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "uptrend_notifications",
+              filter: `user_id=eq.${user.id}`,
+            },
+            handleNotificationChange
           );
         }
-      };
+
+        channel.subscribe();
+      } catch (error) {
+        console.error(
+          "Smart Alerts realtime error:",
+          error
+        );
+      }
+    };
 
     setupRealtime();
 
@@ -686,12 +752,10 @@ function SmartAlerts({
       active = false;
 
       if (channel) {
-        supabase.removeChannel(
-          channel
-        );
+        supabase.removeChannel(channel);
       }
     };
-  }, []);
+  }, [branchId]);
 
   /* =======================================================
      LOAD SUPABASE DATA
@@ -870,6 +934,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 )
                 .order(
                   "start_date",
@@ -2494,16 +2562,7 @@ function SmartAlerts({
   const notificationSignature =
     useMemo(() => {
       return databaseNotifications
-        .map(
-          (notification) =>
-            [
-              notification.id,
-              notification.title,
-              notification.message,
-              notification.is_read,
-              notification.is_important,
-            ].join("::")
-        )
+        .map((notification) => notification.id)
         .join("||");
     }, [databaseNotifications]);
 

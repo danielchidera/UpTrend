@@ -1,3 +1,4 @@
+
 import {
   precacheAndRoute,
   cleanupOutdatedCaches,
@@ -10,7 +11,7 @@ import {
 } from "workbox-routing";
 
 /*
- * Preserve the existing Workbox precache and offline navigation.
+ * Preserve existing Workbox precache and offline navigation.
  */
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
@@ -24,44 +25,54 @@ registerRoute(
 );
 
 /*
- * Preserve the existing prompt-based PWA update mechanism.
- * The app's existing update prompt sends SKIP_WAITING.
+ * Preserve prompt-based PWA updates.
  */
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") {
+  if (event.data?.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
 });
 
 /*
- * Push notifications.
- * Never display financial figures, customer names,
- * product names, or other private business details.
+ * Safely convert notification content to text.
+ */
+function safeText(value, maxLength = 500) {
+  if (typeof value !== "string") return "";
+
+  return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .trim()
+    .slice(0, maxLength);
+}
+
+/*
+ * Detailed push notifications.
+ *
+ * The server supplies the actual event title and details.
+ * Private details are intentionally supported because
+ * the account owner has requested full phone notifications.
  */
 self.addEventListener("push", (event) => {
-  const payload = (() => {
-    try {
-      return event.data ? event.data.json() : {};
-    } catch {
-      return {};
-    }
-  })();
+  let payload = {};
 
-  const category = String(payload.category || "").toLowerCase();
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = {};
+  }
 
-  const messages = {
-    sales: "A sales update is available in your business.",
-    expenses: "An expense update is available in your business.",
-    inventory: "An inventory update is available in your business.",
-    payments: "A payment update is available in your business.",
-    suppliers: "A supplier update is available in your business.",
-    targets: "You have a business target update.",
-    security: "There is an account security update.",
-  };
+  const category = safeText(
+    payload.category,
+    40
+  ).toLowerCase();
+
+  const title =
+    safeText(payload.title, 100) ||
+    "UpTrend Business Update";
 
   const body =
-    messages[category] ||
-    "You have a new business notification.";
+    safeText(payload.body, 1500) ||
+    "A new business event has occurred. Open UpTrend to view the details.";
 
   let targetUrl = "/";
 
@@ -73,19 +84,35 @@ self.addEventListener("push", (event) => {
     targetUrl = payload.url;
   }
 
+  const notificationOptions = {
+    body,
+    icon: "/favicon.svg",
+    badge: "/favicon.svg",
+    tag: payload.notification_id
+      ? `uptrend-${safeText(payload.notification_id, 100)}`
+      : `uptrend-${category || "update"}`,
+    data: {
+      url: targetUrl,
+      notificationId: safeText(
+        payload.notification_id,
+        100
+      ),
+    },
+    timestamp: Date.now(),
+    renotify: false,
+    requireInteraction: true,
+  };
+
   event.waitUntil(
-    self.registration.showNotification("UpTrend", {
-      body,
-      icon: "/favicon.svg",
-      badge: "/favicon.svg",
-      data: { url: targetUrl },
-      timestamp: Date.now(),
-    })
+    self.registration.showNotification(
+      title,
+      notificationOptions
+    )
   );
 });
 
 /*
- * Open or focus UpTrend when the user taps a notification.
+ * Open or focus UpTrend when a notification is tapped.
  */
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -105,12 +132,16 @@ self.addEventListener("notificationclick", (event) => {
     self.clients.matchAll({
       type: "window",
       includeUncontrolled: true,
-    }).then((clients) => {
+    }).then(async (clients) => {
       for (const client of clients) {
         if (client.url.startsWith(self.location.origin)) {
-          return client.navigate(target.href).then((windowClient) =>
-            windowClient ? windowClient.focus() : undefined
-          );
+          const windowClient = await client.navigate(target.href);
+
+          if (windowClient) {
+            return windowClient.focus();
+          }
+
+          return client.focus();
         }
       }
 

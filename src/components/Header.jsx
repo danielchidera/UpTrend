@@ -45,8 +45,8 @@ function Header({
   const [notificationRinging, setNotificationRinging] =
     useState(false);
 
-  const previousSignatureRef =
-    useRef("");
+  const previousNotificationIdsRef =
+    useRef(null);
 
   const audioContextRef =
     useRef(null);
@@ -198,45 +198,39 @@ function Header({
           nextSignature
         );
 
+        const nextIds = new Set(
+          nextSignature
+            .split("||")
+            .filter(Boolean)
+        );
+
         /*
-         * No alerts.
+         * Remember the latest notification IDs.
+         * The first load seeds the list without
+         * unexpectedly playing a sound.
          */
+        const previousIds =
+          previousNotificationIdsRef.current;
+
+        previousNotificationIdsRef.current =
+          nextIds;
+
         if (nextCount === 0) {
           setNotificationRinging(false);
-
-          previousSignatureRef.current =
-            "";
-
           return;
         }
 
-        const previousSignature =
-          previousSignatureRef.current;
+        if (previousIds === null) {
+          return;
+        }
 
-        /*
-         * Always remember the latest
-         * notification collection.
-         */
-        previousSignatureRef.current =
-          nextSignature;
-
-        /*
-         * New notification collection.
-         */
-        if (
-          nextSignature &&
-          nextSignature !==
-            previousSignature
-        ) {
-          setNotificationRinging(
-            true
+        const hasNewNotification =
+          [...nextIds].some(
+            (id) => !previousIds.has(id)
           );
 
-          /*
-           * Play the notification sound once
-           * when a new notification collection
-           * appears.
-           */
+        if (hasNewNotification) {
+          setNotificationRinging(true);
           playNotificationSound();
         }
       },
