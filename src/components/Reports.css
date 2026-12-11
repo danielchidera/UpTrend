@@ -689,3 +689,80 @@ html[data-theme="light"] .audit-page .audit-error {
 html[data-theme="light"] .audit-page .audit-error strong {
   color: #821b1b !important;
 }
+
+
+/* Date navigation and daily audit summaries */
+.audit-date-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-color, #29372f);
+  border-radius: 13px;
+  background: var(--card-bg, #111b15);
+}
+.audit-date-title { display: flex; flex-direction: column; gap: 5px; }
+.audit-date-title strong { font-size: 17px; }
+.audit-date-controls { display: flex; align-items: center; gap: 7px; }
+.audit-date-controls > button {
+  min-width: 38px; height: 38px; padding: 0 11px;
+  border: 1px solid var(--border-color, #29372f); border-radius: 8px;
+  background: var(--input-bg, #0c1510); color: inherit;
+  font-size: 20px; cursor: pointer;
+}
+.audit-date-controls > .audit-today-button { font-size: 12px; font-weight: 700; }
+.audit-date-picker {
+  display: flex; flex-direction: column; gap: 3px; margin-left: 7px;
+  color: var(--text-secondary, #929e96); font-size: 10px;
+}
+.audit-date-picker input {
+  min-height: 34px; padding: 5px 8px; border: 1px solid var(--border-color, #29372f);
+  border-radius: 8px; background: var(--input-bg, #0c1510);
+  color: var(--text-primary, #e8eee9); font: inherit; font-size: 12px;
+}
+.audit-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.audit-stat strong { display: block; overflow-wrap: anywhere; font-size: clamp(15px, 1.5vw, 22px); }
+.audit-money-route {
+  display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
+  align-items: center; gap: 10px; margin-top: 12px; padding: 11px 12px;
+  border: 1px solid var(--border-color, #29372f); border-radius: 9px;
+  background: rgba(120, 130, 125, 0.05);
+}
+.audit-money-route > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.audit-money-route small { color: var(--text-secondary, #929e96); font-size: 9px; font-weight: 800; letter-spacing: .6px; }
+.audit-money-route strong { overflow-wrap: anywhere; font-size: 12px; }
+.audit-money-route > span { text-align: center; color: var(--text-secondary, #929e96); font-size: 18px; }
+.audit-money-route--inflow { border-left: 3px solid #45c486; }
+.audit-money-route--outflow { border-left: 3px solid #ef6868; }
+
+@media (max-width: 1050px) {
+  .audit-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .audit-date-toolbar { align-items: flex-start; flex-direction: column; padding: 13px; }
+  .audit-date-controls { width: 100%; flex-wrap: wrap; }
+  .audit-date-picker { margin-left: auto; }
+  .audit-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .audit-money-route { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .audit-money-route > span { transform: rotate(90deg); }
+}
+@media (max-width: 430px) {
+  .audit-date-controls { gap: 5px; }
+  .audit-date-controls > button { min-width: 34px; padding: 0 8px; }
+  .audit-date-picker { width: 100%; margin: 7px 0 0; }
+  .audit-date-picker input { width: 100%; }
+  .audit-stats { grid-template-columns: 1fr 1fr; }
+}
+html[data-theme="light"] .audit-date-toolbar,
+html[data-theme="light"] .audit-money-route {
+  background: #ffffff;
+  border-color: #d5e3d9;
+  color: #14251a;
+}
+html[data-theme="light"] .audit-date-picker input,
+html[data-theme="light"] .audit-date-controls > button {
+  background: #f5faf6; color: #14251a; border-color: #cbdccf;
+}
+html[data-theme="light"] .audit-money-route small { color: #405448; }

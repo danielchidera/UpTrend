@@ -168,15 +168,44 @@ const getAuditFlow = (log) => {
   return "neutral";
 };
 
-function Reports() {
+const getLocalDateKey = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const shiftDate = (value, amount) => {
+  const date = new Date(`${value}T12:00:00`);
+  date.setDate(date.getDate() + amount);
+  return getLocalDateKey(date);
+};
+
+const getDateBounds = (value) => {
+  const start = new Date(`${value}T00:00:00`);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start: start.toISOString(), end: end.toISOString() };
+};
+
+function Reports({ branchId }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [status, setStatus] = useState("all");
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateKey());
+  const [requestVersion, setRequestVersion] = useState(0);
 
   const loadLogs = async () => {
+    if (!branchId) {
+      setLogs([]);
+      setError("Select a branch to view its audit history.");
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError("");
 
@@ -189,10 +218,14 @@ function Reports() {
       if (userError) throw userError;
       if (!user) throw new Error("Please sign in to view audit history.");
 
+      const { start, end } = getDateBounds(selectedDate);
       const { data, error: queryError } = await supabase
         .from("uptrend_audit_logs")
         .select("*")
         .eq("user_id", user.id)
+        .eq("branch_id", branchId)
+        .gte("created_at", start)
+        .lt("created_at", end)
         .order("created_at", { ascending: false })
         .limit(500);
 
@@ -201,6 +234,7 @@ function Reports() {
     } catch (err) {
       console.error("Could not load audit history:", err);
       setError(err.message || "Could not load audit history.");
+      setLogs([]);
     } finally {
       setLoading(false);
     }
@@ -208,34 +242,22 @@ function Reports() {
 
   useEffect(() => {
     loadLogs();
-  }, []);
+    // Date and branch changes intentionally reload only that day's records.
+  }, [branchId, selectedDate, requestVersion]);
 
   const filteredLogs = useMemo(() => {
     const term = search.trim().toLowerCase();
 
     return logs.filter((log) => {
-      const matchesCategory =
-        category === "all" || log.category === category;
+      const matchesCategory = category === "all" || log.category === category;
       const matchesStatus = status === "all" || log.status === status;
-
       const searchable = [
-        log.action,
-        log.description,
-        log.category,
-        log.actor_email,
-        log.entity_type,
-        log.entity_id,
+        log.action, log.description, log.category, log.actor_email,
+        log.entity_type, log.entity_id,
         log.details ? JSON.stringify(log.details) : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
+      ].filter(Boolean).join(" ").toLowerCase();
 
-      return (
-        matchesCategory &&
-        matchesStatus &&
-        (!term || searchable.includes(term))
-      );
+      return matchesCategory && matchesStatus && (!term || searchable.includes(term));
     });
   }, [logs, search, category, status]);
 
@@ -243,8 +265,29 @@ function Reports() {
   const warningCount = logs.filter(
     (log) => log.status === "warning" || log.status === "failed"
   ).length;
-
+  const incomingTotal = logs.reduce(
+    (sum, log) => getAuditFlow(log) === "inflow" ? sum + Math.abs(Number(log.amount) || 0) : sum, 0
+  );
+  const outgoingTotal = logs.reduce(
+    (sum, log) => getAuditFlow(log) === "outflow" ? sum + Math.abs(Number(log.amount) || 0) : sum, 0
+  );
   const categories = [...new Set(logs.map((log) => log.category).filter(Boolean))];
+  const today = getLocalDateKey();
+  const dateLabel = selectedDate === today
+    ? "Today"
+    : selectedDate === shiftDate(today, -1)
+      ? "Yesterday"
+      : selectedDate === shiftDate(today, 1)
+        ? "Tomorrow"
+        : new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, {
+            weekday: "long", day: "numeric", month: "long", year: "numeric",
+          });
+
+  const clearFilters = () => {
+    setSearch("");
+    setCategory("all");
+    setStatus("all");
+  };
 
   return (
     <main className="audit-page">
@@ -252,15 +295,12 @@ function Reports() {
         <div>
           <span className="audit-eyebrow">BUSINESS ACTIVITY</span>
           <h1>Audit History</h1>
-          <p>
-            A chronological record of activity across your business.
-          </p>
+          <p>Review the activity and movement of money in your selected branch.</p>
         </div>
-
         <button
           type="button"
           className="audit-refresh"
-          onClick={loadLogs}
+          onClick={() => setRequestVersion((value) => value + 1)}
           disabled={loading}
         >
           <span aria-hidden="true">↻</span>
@@ -268,27 +308,42 @@ function Reports() {
         </button>
       </section>
 
-      <section className="audit-stats" aria-label="Audit summary">
+      <section className="audit-date-toolbar" aria-label="Choose audit date">
+        <div className="audit-date-title">
+          <span className="audit-eyebrow">ACTIVITY DATE</span>
+          <strong>{dateLabel}</strong>
+        </div>
+        <div className="audit-date-controls">
+          <button type="button" onClick={() => setSelectedDate((value) => shiftDate(value, -1))} aria-label="Previous day">‹</button>
+          <button type="button" className="audit-today-button" onClick={() => setSelectedDate(today)}>Today</button>
+          <button type="button" onClick={() => setSelectedDate((value) => shiftDate(value, 1))} aria-label="Next day">›</button>
+          <label className="audit-date-picker">
+            <span>Choose date</span>
+            <input type="date" value={selectedDate} onChange={(event) => event.target.value && setSelectedDate(event.target.value)} />
+          </label>
+        </div>
+      </section>
+
+      <section className="audit-stats" aria-label="Audit summary for selected date">
         <article className="audit-stat">
           <span className="audit-stat-icon">▤</span>
-          <div>
-            <span className="audit-stat-label">Total activities</span>
-            <strong>{logs.length}</strong>
-          </div>
+          <div><span className="audit-stat-label">Total activities</span><strong>{logs.length}</strong></div>
+        </article>
+        <article className="audit-stat">
+          <span className="audit-stat-icon audit-green">↑</span>
+          <div><span className="audit-stat-label">Money received</span><strong>{formatAmount(incomingTotal, "NGN") || "₦0.00"}</strong></div>
+        </article>
+        <article className="audit-stat">
+          <span className="audit-stat-icon audit-amber">↓</span>
+          <div><span className="audit-stat-label">Money spent</span><strong>{formatAmount(outgoingTotal, "NGN") || "₦0.00"}</strong></div>
         </article>
         <article className="audit-stat">
           <span className="audit-stat-icon audit-green">✓</span>
-          <div>
-            <span className="audit-stat-label">Successful</span>
-            <strong>{successfulCount}</strong>
-          </div>
+          <div><span className="audit-stat-label">Successful</span><strong>{successfulCount}</strong></div>
         </article>
         <article className="audit-stat">
           <span className="audit-stat-icon audit-amber">!</span>
-          <div>
-            <span className="audit-stat-label">Warnings / failed</span>
-            <strong>{warningCount}</strong>
-          </div>
+          <div><span className="audit-stat-label">Warnings / failed</span><strong>{warningCount}</strong></div>
         </article>
       </section>
 
@@ -296,43 +351,21 @@ function Reports() {
         <div className="audit-panel-heading">
           <div>
             <h2>Activity log</h2>
-            <p>Latest records appear first. Showing up to 500 records.</p>
+            <p>Showing records for {selectedDate}. Newest activity appears first.</p>
           </div>
-          <span className="audit-record-count">
-            {filteredLogs.length} shown
-          </span>
+          <span className="audit-record-count">{filteredLogs.length} shown</span>
         </div>
 
         <div className="audit-filters">
           <label className="audit-search">
             <span aria-hidden="true">⌕</span>
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search activities..."
-              aria-label="Search activities"
-            />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search activities..." aria-label="Search activities" />
           </label>
-
-          <select
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-            aria-label="Filter by category"
-          >
+          <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
             <option value="all">All categories</option>
-            {categories.map((item) => (
-              <option value={item} key={item}>
-                {CATEGORY_LABELS[item] || item}
-              </option>
-            ))}
+            {categories.map((item) => <option value={item} key={item}>{CATEGORY_LABELS[item] || item}</option>)}
           </select>
-
-          <select
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
-            aria-label="Filter by status"
-          >
+          <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filter by status">
             <option value="all">All statuses</option>
             <option value="success">Successful</option>
             <option value="warning">Warning</option>
@@ -343,33 +376,17 @@ function Reports() {
 
         {error ? (
           <div className="audit-message audit-error">
-            <strong>Unable to load history</strong>
-            <span>{error}</span>
-            <button type="button" onClick={loadLogs}>Try again</button>
+            <strong>Unable to load history</strong><span>{error}</span>
+            <button type="button" onClick={() => setRequestVersion((value) => value + 1)}>Try again</button>
           </div>
         ) : loading ? (
-          <div className="audit-message">Loading activity history...</div>
+          <div className="audit-message">Loading activity for {selectedDate}...</div>
         ) : filteredLogs.length === 0 ? (
           <div className="audit-empty">
             <div className="audit-empty-icon">▤</div>
-            <h3>{logs.length ? "No matching activities" : "No activity recorded yet"}</h3>
-            <p>
-              {logs.length
-                ? "Try changing your search or filters."
-                : "When activity logging is connected, business actions will appear here with their time and details."}
-            </p>
-            {(search || category !== "all" || status !== "all") && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setCategory("all");
-                  setStatus("all");
-                }}
-              >
-                Clear filters
-              </button>
-            )}
+            <h3>{logs.length ? "No matching activities" : "No activity for this date"}</h3>
+            <p>{logs.length ? "Try changing your search or filters." : `No audit records were found for ${selectedDate}. Choose another date to review its history.`}</p>
+            {(search || category !== "all" || status !== "all") && <button type="button" onClick={clearFilters}>Clear filters</button>}
           </div>
         ) : (
           <div className="audit-list">
@@ -377,64 +394,46 @@ function Reports() {
               const amount = formatAmount(log.amount, log.currency);
               const flow = getAuditFlow(log);
               const auditContext = getAuditContext(log);
-              const statusClass = ["success", "warning", "failed", "cancelled"].includes(
-                log.status
-              )
-                ? log.status
-                : "neutral";
+              const details = log.details && typeof log.details === "object" ? log.details : {};
+              const source = details.source || details.from || details.from_name || details.source_name || details.payment_source || details.customer_name || details.origin;
+              const destination = details.destination || details.to || details.to_name || details.destination_name || details.recipient_name || details.supplier_name;
+              const statusClass = ["success", "warning", "failed", "cancelled"].includes(log.status) ? log.status : "neutral";
 
               return (
-                <article
-                  className={`audit-entry audit-entry--${flow}`}
-                  key={log.id}
-                >
-                  <div className="audit-entry-marker" aria-hidden="true">
-                    <span />
-                  </div>
+                <article className={`audit-entry audit-entry--${flow}`} key={log.id}>
+                  <div className="audit-entry-marker" aria-hidden="true"><span /></div>
                   <div className="audit-entry-content">
                     <div className="audit-entry-top">
                       <div className="audit-entry-title">
                         <h3>{log.description || log.action || "Activity recorded"}</h3>
-                        <span className="audit-category">
-                          {CATEGORY_LABELS[log.category] || log.category || "System"}
-                        </span>
+                        <span className="audit-category">{CATEGORY_LABELS[log.category] || log.category || "System"}</span>
                       </div>
-                      <span className={`audit-status ${statusClass}`}>
-                        {log.status || "recorded"}
-                      </span>
+                      <span className={`audit-status ${statusClass}`}>{log.status || "recorded"}</span>
                     </div>
 
                     <div className="audit-entry-meta">
                       <span>{formatDate(log.created_at)}</span>
                       {log.actor_email && <span>By {log.actor_email}</span>}
-                      {log.entity_type && (
-                        <span>
-                          {log.entity_type}
-                          {log.entity_id ? ` · ${log.entity_id}` : ""}
-                        </span>
-                      )}
-                      {amount && (
-                        <strong className={`audit-amount audit-amount--${flow}`}>
-                          {amount}
-                        </strong>
-                      )}
+                      {log.entity_type && <span>{log.entity_type}{log.entity_id ? ` · ${log.entity_id}` : ""}</span>}
+                      {amount && <strong className={`audit-amount audit-amount--${flow}`}>{amount}</strong>}
                     </div>
 
+                    {flow !== "neutral" && (
+                      <div className={`audit-money-route audit-money-route--${flow}`}>
+                        <div><small>{flow === "inflow" ? "MONEY CAME FROM" : "MONEY WENT TO"}</small><strong>{source || (flow === "inflow" ? auditContext.endpoint : "Business funds") || "Not specified in record"}</strong></div>
+                        <span aria-hidden="true">→</span>
+                        <div><small>{flow === "inflow" ? "RECEIVED INTO" : "PAID FROM"}</small><strong>{destination || (flow === "outflow" ? auditContext.endpoint : "Business account") || "Not specified in record"}</strong></div>
+                      </div>
+                    )}
                     <div className={`audit-context audit-context--${flow}`}>
                       <span className="audit-direction">{auditContext.direction}</span>
-                      <span className="audit-context-item">
-                        <strong>Channel:</strong> {auditContext.channel}
-                      </span>
-                      <span className="audit-context-item">
-                        <strong>{auditContext.endpointLabel}:</strong>{" "}
-                        {auditContext.endpoint || "Not specified"}
-                      </span>
+                      <span className="audit-context-item"><strong>Channel:</strong> {auditContext.channel}</span>
                     </div>
 
-                    {log.details && Object.keys(log.details).length > 0 && (
+                    {Object.keys(details).length > 0 && (
                       <details className="audit-details">
-                        <summary>View details</summary>
-                        <pre>{JSON.stringify(log.details, null, 2)}</pre>
+                        <summary>View full transaction details</summary>
+                        <pre>{JSON.stringify(details, null, 2)}</pre>
                       </details>
                     )}
                   </div>

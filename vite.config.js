@@ -7,7 +7,18 @@ export default defineConfig({
     react(),
 
     VitePWA({
+      strategies: "injectManifest",
+      srcDir: "src",
+      filename: "sw.js",
+
       registerType: "prompt",
+
+      injectManifest: {
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        globPatterns: [
+          "**/*.{js,css,html,ico,png,svg,woff2}",
+        ],
+      },
 
       includeAssets: [
         "favicon.svg",
@@ -31,15 +42,6 @@ export default defineConfig({
             type: "image/svg+xml",
             purpose: "any",
           },
-        ],
-      },
-
-      workbox: {
-        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-        navigateFallback: "index.html",
-        cleanupOutdatedCaches: true,
-        globPatterns: [
-          "**/*.{js,css,html,ico,png,svg,woff2}",
         ],
       },
     }),

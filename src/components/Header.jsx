@@ -15,13 +15,11 @@ import { useTheme } from "../context/ThemeContext";
 import { supabase } from "../lib/supabase";
 import SmartAlerts from "./SmartAlerts";
 
-const NOTIFICATION_ACK_KEY =
-  "uptrend_notification_acknowledged";
-
 function Header({
   activePage,
   setIsOpen,
   onRecordSale,
+  branchId,
 }) {
   const [loaded, setLoaded] =
     useState(false);
@@ -53,9 +51,6 @@ function Header({
   const audioContextRef =
     useRef(null);
 
-  const acknowledgedSignatureRef =
-    useRef("");
-
   const pageTitles = {
     dashboard: "Business Dashboard",
     sales: "Sales",
@@ -79,27 +74,6 @@ function Header({
 
     return () =>
       clearTimeout(timer);
-  }, []);
-
-  /* =======================================================
-     LOAD LAST ACKNOWLEDGED NOTIFICATION STATE
-  ======================================================= */
-
-  useEffect(() => {
-    try {
-      const saved =
-        window.localStorage.getItem(
-          NOTIFICATION_ACK_KEY
-        );
-
-      if (saved) {
-        acknowledgedSignatureRef.current =
-          saved;
-      }
-    } catch {
-      acknowledgedSignatureRef.current =
-        "";
-    }
   }, []);
 
   /* =======================================================
@@ -247,19 +221,6 @@ function Header({
           nextSignature;
 
         /*
-         * The current notification collection
-         * has already been acknowledged.
-         */
-        if (
-          nextSignature &&
-          nextSignature ===
-            acknowledgedSignatureRef.current
-        ) {
-          setNotificationRinging(false);
-          return;
-        }
-
-        /*
          * New notification collection.
          */
         if (
@@ -315,24 +276,6 @@ function Header({
         }
       } catch {
         // Ignore browser audio restrictions.
-      }
-
-      /*
-       * The current notification collection
-       * has now been acknowledged.
-       */
-      if (notificationSignature) {
-        acknowledgedSignatureRef.current =
-          notificationSignature;
-
-        try {
-          window.localStorage.setItem(
-            NOTIFICATION_ACK_KEY,
-            notificationSignature
-          );
-        } catch {
-          // Ignore storage restrictions.
-        }
       }
 
       /*
@@ -679,6 +622,7 @@ function Header({
             onAlertsChange={
               handleAlertsChange
             }
+            branchId={branchId}
           />
 
         </div>

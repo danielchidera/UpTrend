@@ -4,6 +4,12 @@ import { useTheme } from "../context/ThemeContext";
 import BackupCenter from "./BackupCenter";
 import { supabase } from "../lib/supabase";
 import {
+  isPushSupported,
+  loadPushDevices,
+  enablePushOnThisDevice,
+  disconnectPushDevice,
+} from "../lib/pushNotifications";
+import {
   createPinRecord,
   saveAppLock,
   loadAppLock,
@@ -42,6 +48,7 @@ function Settings({
   const [branches, setBranches] = useState([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branchSaving, setBranchSaving] = useState(false);
+  const [editingBranchId, setEditingBranchId] = useState(null);
   const [branchError, setBranchError] = useState("");
   const [branchMessage, setBranchMessage] = useState("");
   const [branchForm, setBranchForm] = useState({
@@ -77,6 +84,139 @@ function Settings({
   useEffect(() => {
     loadBranches();
   }, [userId]);
+
+  const refreshBranchesAndApp = async () => {
+    await loadBranches();
+    if (onBranchesChanged) await onBranchesChanged();
+  };
+
+  const handleEditBranch = (branch) => {
+    setEditingBranchId(branch.id);
+    setBranchForm({
+      name: branch.name || "",
+      code: branch.code || "",
+      address: branch.address || "",
+      phone: branch.phone || "",
+    });
+    setBranchError("");
+    setBranchMessage("");
+  };
+
+  const handleSaveBranch = async (event) => {
+    event.preventDefault();
+    const name = branchForm.name.trim();
+    if (!userId || !editingBranchId || !name) {
+      setBranchError("Enter a branch name before saving.");
+      return;
+    }
+    setBranchSaving(true);
+    setBranchError("");
+    setBranchMessage("");
+    const { error } = await supabase
+      .from("uptrend_branches")
+      .update({
+        name,
+        code: branchForm.code.trim() || null,
+        address: branchForm.address.trim() || null,
+        phone: branchForm.phone.trim() || null,
+      })
+      .eq("id", editingBranchId)
+      .eq("user_id", userId);
+    if (error) {
+      setBranchError(error.message || "Unable to update branch.");
+    } else {
+      setEditingBranchId(null);
+      setBranchForm({ name: "", code: "", address: "", phone: "" });
+      setBranchMessage("Branch details updated.");
+      await refreshBranchesAndApp();
+    }
+    setBranchSaving(false);
+  };
+
+  const handleSetDefaultBranch = async (branch) => {
+    if (!userId || !branch?.id || !branch.is_active || branch.is_default) return;
+    if (!window.confirm(`Set ${branch.name} as your default branch?`)) return;
+    setBranchSaving(true);
+    setBranchError("");
+    setBranchMessage("");
+    // Clear the existing default first, then set the chosen active branch.
+    const clearResult = await supabase
+      .from("uptrend_branches")
+      .update({ is_default: false })
+      .eq("user_id", userId)
+      .eq("is_default", true);
+    if (clearResult.error) {
+      setBranchError(clearResult.error.message || "Could not change the default branch.");
+      setBranchSaving(false);
+      return;
+    }
+    const setResult = await supabase
+      .from("uptrend_branches")
+      .update({ is_default: true })
+      .eq("id", branch.id)
+      .eq("user_id", userId)
+      .eq("is_active", true);
+    if (setResult.error) {
+      setBranchError(setResult.error.message || "Could not set the selected default branch. Please refresh and try again.");
+    } else {
+      setBranchMessage(`${branch.name} is now your default branch.`);
+      await refreshBranchesAndApp();
+    }
+    setBranchSaving(false);
+  };
+
+  const handleToggleBranch = async (branch) => {
+    if (!userId || !branch?.id) return;
+    if (branch.is_default && branch.is_active) {
+      setBranchError("Choose another default branch before deactivating this one.");
+      return;
+    }
+    const nextActive = !branch.is_active;
+    if (!window.confirm(`${nextActive ? "Reactivate" : "Deactivate"} ${branch.name}?`)) return;
+    setBranchSaving(true);
+    setBranchError("");
+    setBranchMessage("");
+    const { error } = await supabase
+      .from("uptrend_branches")
+      .update({ is_active: nextActive })
+      .eq("id", branch.id)
+      .eq("user_id", userId);
+    if (error) {
+      setBranchError(error.message || "Unable to update branch status.");
+    } else {
+      setBranchMessage(`${branch.name} ${nextActive ? "reactivated" : "deactivated"}.`);
+      await refreshBranchesAndApp();
+    }
+    setBranchSaving(false);
+  };
+
+  const handleDeleteBranch = async (branch) => {
+    if (!userId || !branch?.id) return;
+    if (branch.is_default) {
+      setBranchError("Set another branch as default before deleting this branch.");
+      return;
+    }
+    if (!window.confirm(`Permanently delete ${branch.name}? This is only possible if no business records depend on it.`)) return;
+    setBranchSaving(true);
+    setBranchError("");
+    setBranchMessage("");
+    const { error } = await supabase
+      .from("uptrend_branches")
+      .delete()
+      .eq("id", branch.id)
+      .eq("user_id", userId)
+      .eq("is_default", false);
+    if (error) {
+      const message = /foreign key|referenced|violates/i.test(error.message || "")
+        ? "This branch still has business records linked to it. Deactivate it instead; its history will be preserved."
+        : (error.message || "Unable to delete branch.");
+      setBranchError(message);
+    } else {
+      setBranchMessage(`${branch.name} deleted.`);
+      await refreshBranchesAndApp();
+    }
+    setBranchSaving(false);
+  };
 
   const handleCreateBranch = async (event) => {
     event.preventDefault();
@@ -486,6 +626,15 @@ const handleDisableAppLock = async () => {
   const [notificationError, setNotificationError] =
     useState("");
 
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushPermission, setPushPermission] = useState("default");
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushSaving, setPushSaving] = useState(false);
+  const [pushDevices, setPushDevices] = useState([]);
+  const [currentPushDeviceId, setCurrentPushDeviceId] = useState(null);
+  const [pushMessage, setPushMessage] = useState("");
+  const [pushError, setPushError] = useState("");
+
   const [securityForm, setSecurityForm] =
     useState({
       newPassword: "",
@@ -797,6 +946,114 @@ const handleDisableAppLock = async () => {
     };
   }, [activeSection]);
 
+  useEffect(() => {
+    if (activeSection !== "notifications") return;
+
+    let cancelled = false;
+
+    const loadPhoneNotificationSettings = async () => {
+      const supported = isPushSupported();
+
+      if (cancelled) return;
+
+      setPushSupported(supported);
+      setPushPermission(
+        typeof Notification !== "undefined"
+          ? Notification.permission
+          : "unsupported"
+      );
+
+      if (!supported) {
+        setPushDevices([]);
+        setCurrentPushDeviceId(null);
+        return;
+      }
+
+      setPushLoading(true);
+      setPushError("");
+
+      try {
+        const result = await loadPushDevices();
+
+        if (cancelled) return;
+
+        setPushDevices(result.devices || []);
+        setCurrentPushDeviceId(result.currentDeviceId || null);
+      } catch (error) {
+        if (!cancelled) {
+          setPushError(
+            error.message || "Could not load registered devices."
+          );
+        }
+      } finally {
+        if (!cancelled) setPushLoading(false);
+      }
+    };
+
+    loadPhoneNotificationSettings();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection]);
+
+  const refreshPushDevices = async () => {
+    const result = await loadPushDevices();
+    setPushDevices(result.devices || []);
+    setCurrentPushDeviceId(result.currentDeviceId || null);
+    setPushPermission(
+      typeof Notification !== "undefined"
+        ? Notification.permission
+        : "unsupported"
+    );
+  };
+
+  const handleEnablePhoneNotifications = async () => {
+    setPushSaving(true);
+    setPushError("");
+    setPushMessage("");
+
+    try {
+      await enablePushOnThisDevice();
+      await refreshPushDevices();
+      setPushMessage(
+        "Phone notifications are enabled on this device."
+      );
+    } catch (error) {
+      setPushPermission(
+        typeof Notification !== "undefined"
+          ? Notification.permission
+          : "unsupported"
+      );
+      setPushError(
+        error.message || "Could not enable phone notifications."
+      );
+    } finally {
+      setPushSaving(false);
+    }
+  };
+
+  const handleDisconnectPushDevice = async (device) => {
+    setPushSaving(true);
+    setPushError("");
+    setPushMessage("");
+
+    try {
+      await disconnectPushDevice(
+        device.id,
+        device.id === currentPushDeviceId
+      );
+      await refreshPushDevices();
+      setPushMessage("The selected device has been disconnected.");
+    } catch (error) {
+      setPushError(
+        error.message || "Could not disconnect this device."
+      );
+    } finally {
+      setPushSaving(false);
+    }
+  };
+
   const handleNotificationSave = async (event) => {
     event.preventDefault();
 
@@ -1067,8 +1324,8 @@ const handleDisableAppLock = async () => {
                 </div>
               </div>
 
-              <form className="branch-create-form" onSubmit={handleCreateBranch}>
-                <h4>Add a new branch</h4>
+              <form className="branch-create-form" onSubmit={editingBranchId ? handleSaveBranch : handleCreateBranch}>
+                <h4>{editingBranchId ? "Edit branch details" : "Add a new branch"}</h4>
 
                 <div className="branch-form-grid">
                   <label>
@@ -1136,8 +1393,18 @@ const handleDisableAppLock = async () => {
                   type="submit"
                   disabled={branchSaving || !userId}
                 >
-                  {branchSaving ? "Creating branch..." : "Create branch"}
+                  {branchSaving ? "Saving..." : editingBranchId ? "Save branch" : "Create branch"}
                 </button>
+                {editingBranchId && (
+                  <button type="button" className="branch-submit-button" disabled={branchSaving}
+                    onClick={() => {
+                      setEditingBranchId(null);
+                      setBranchForm({ name: "", code: "", address: "", phone: "" });
+                      setBranchError("");
+                    }}>
+                    Cancel edit
+                  </button>
+                )}
               </form>
 
               <div className="branch-list-section">
@@ -1187,6 +1454,18 @@ const handleDisableAppLock = async () => {
                           }>
                             {branch.is_active ? "Active" : "Inactive"}
                           </span>
+                          <div className="branch-actions" style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                            <button type="button" disabled={branchSaving} onClick={() => handleEditBranch(branch)}>Edit</button>
+                            {!branch.is_default && branch.is_active && (
+                              <button type="button" disabled={branchSaving} onClick={() => handleSetDefaultBranch(branch)}>Set default</button>
+                            )}
+                            <button type="button" disabled={branchSaving} onClick={() => handleToggleBranch(branch)}>
+                              {branch.is_active ? "Deactivate" : "Reactivate"}
+                            </button>
+                            {!branch.is_default && (
+                              <button type="button" disabled={branchSaving} onClick={() => handleDeleteBranch(branch)}>Delete</button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1307,6 +1586,7 @@ const handleDisableAppLock = async () => {
 
             </section>
           ) : activeSection === "notifications" ? (
+            <>
             <section className="settings-card notification-settings-card">
 
               <div className="settings-card-header">
@@ -1546,6 +1826,135 @@ const handleDisableAppLock = async () => {
               )}
 
             </section>
+
+            <section className="settings-card phone-push-card">
+              <div className="settings-card-header">
+                <div>
+                  <span className="settings-section-label">
+                    DEVICE NOTIFICATIONS
+                  </span>
+                  <h3>Phone Notifications</h3>
+                  <p>
+                    Receive UpTrend alerts in your phone notification
+                    tray, including when the app is not open.
+                  </p>
+                </div>
+              </div>
+
+              {!pushSupported ? (
+                <div className="settings-note">
+                  <span>i</span>
+                  <p>
+                    Phone notifications are not supported in this browser
+                    or browsing context. Use a supported browser over HTTPS
+                    and install UpTrend if required by your device.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="phone-push-status">
+                    <strong>Browser permission:</strong>{" "}
+                    {pushPermission === "granted"
+                      ? "Allowed"
+                      : pushPermission === "denied"
+                        ? "Blocked"
+                        : "Not yet requested"}
+                  </div>
+
+                  {pushPermission === "denied" && (
+                    <div className="settings-note">
+                      <span>i</span>
+                      <p>
+                        Notifications are blocked by your browser or phone
+                        settings. Allow notifications in your browser's
+                        site settings, then return here.
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="settings-save-button phone-push-enable"
+                    onClick={handleEnablePhoneNotifications}
+                    disabled={
+                      pushSaving ||
+                      pushLoading ||
+                      pushPermission === "denied"
+                    }
+                  >
+                    {pushSaving
+                      ? "Please wait..."
+                      : pushPermission === "granted"
+                        ? "Enable on this device"
+                        : "Allow phone notifications"}
+                  </button>
+                </>
+              )}
+
+              {pushLoading ? (
+                <div className="settings-note">
+                  <span>i</span>
+                  <p>Loading registered devices...</p>
+                </div>
+              ) : (
+                <div className="phone-push-device-list">
+                  <h4>Registered devices</h4>
+
+                  {pushDevices.length === 0 ? (
+                    <p className="phone-push-empty">
+                      No devices are currently registered.
+                    </p>
+                  ) : (
+                    pushDevices.map((device) => (
+                      <div className="phone-push-device" key={device.id}>
+                        <div>
+                          <strong>
+                            {device.device_label || "UpTrend device"}
+                          </strong>
+                          <span>
+                            {device.id === currentPushDeviceId
+                              ? "This device"
+                              : "Other device"}
+                            {" · "}
+                            {device.enabled ? "Enabled" : "Disabled"}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="phone-push-disconnect"
+                          disabled={pushSaving}
+                          onClick={() =>
+                            handleDisconnectPushDevice(device)
+                          }
+                        >
+                          Disconnect
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {pushError && (
+                <div className="settings-form-error">
+                  {pushError}
+                </div>
+              )}
+
+              {pushMessage && (
+                <div className="settings-form-success">
+                  {pushMessage}
+                </div>
+              )}
+
+              <p className="phone-push-privacy">
+                Phone notifications use general alert wording.
+                Detailed business information remains inside UpTrend.
+                Smart Alerts preferences are managed separately above.
+              </p>
+            </section>
+            </>
           ) : activeSection === "security" ? (
             <section className="settings-card security-settings-card">
 

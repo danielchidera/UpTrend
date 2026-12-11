@@ -1057,6 +1057,7 @@ const resetExpenseFilters = () => {
 
       try {
         await logAudit({
+          branchId,
         action: "recurring_expense_created",
         category: "expenses",
         description: `Created recurring expense: ${data.name}`,
@@ -1130,6 +1131,7 @@ const resetExpenseFilters = () => {
 
       try {
         await logAudit({
+          branchId,
         action: data.active
           ? "recurring_expense_resumed"
           : "recurring_expense_paused",
@@ -1210,6 +1212,7 @@ const resetExpenseFilters = () => {
       if (recurringExpense) {
         try {
           await logAudit({
+            branchId,
           action: "recurring_expense_deleted",
           category: "expenses",
           description: `Deleted recurring expense: ${recurringExpense.name}`,
@@ -1375,6 +1378,7 @@ financeTransactionId:
 
         try {
           await logAudit({
+            branchId,
           action: "expense_updated",
           category: "expenses",
           description: `Updated expense: ${updatedExpense.name}`,
@@ -1600,6 +1604,7 @@ financeTransactionId:
 
           try {
             await logAudit({
+              branchId,
               action: "expense_recorded",
               category: "expenses",
               description: `Recorded expense: ${mappedExpense.name}`,
@@ -1752,6 +1757,7 @@ financeTransactionId:
 
       try {
         await logAudit({
+          branchId,
         action: "expense_deleted",
         category: "expenses",
         description: `Deleted expense: ${expense.name}`,

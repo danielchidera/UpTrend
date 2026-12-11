@@ -26,3 +26,4 @@ BACKUPS/
 *.tmp
 *.orig
 *.part*
+.push-dispatch-secret

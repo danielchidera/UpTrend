@@ -187,3 +187,300 @@
     width: auto;
   }
 }
+
+/* =========================================================
+   UPTREND NOTIFICATION CENTRE
+========================================================= */
+
+.notification-centre-subtitle {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.notification-centre-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.notification-centre-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.notification-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notification-filter.active {
+  border-color: var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.notification-filter span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: rgba(214, 174, 67, 0.14);
+  color: #d6ae43;
+  font-size: 9px;
+}
+
+.notification-mark-all {
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notification-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+
+.notification-unread-indicator {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(74, 222, 128, 0.10);
+  color: var(--green);
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.smart-alert-read {
+  opacity: 0.72;
+}
+
+.smart-alert-unread {
+  border-left: 3px solid var(--green);
+}
+
+.notification-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 9px;
+}
+
+.notification-item-actions button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notification-item-actions button:hover {
+  color: var(--green);
+}
+
+.notification-read-label {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+@media (max-width: 500px) {
+  .notification-centre-toolbar {
+    align-items: flex-start;
+  }
+
+  .notification-centre-filters {
+    width: 100%;
+  }
+
+  .notification-mark-all {
+    margin-left: auto;
+  }
+}
+
+/* Notification Centre */
+.smart-alerts-subtitle {
+  margin: 5px 0 0;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.smart-alerts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color, rgba(128,128,128,0.2));
+}
+
+.smart-alerts-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.smart-alerts-filters button,
+.smart-alerts-mark-all,
+.smart-alerts-actions button {
+  border: 1px solid var(--border-color, rgba(128,128,128,0.25));
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.smart-alerts-filters button.active {
+  background: var(--primary-color, #2563eb);
+  color: white;
+  border-color: transparent;
+}
+
+.smart-alerts-mark-all {
+  font-weight: 600;
+}
+
+.smart-alert-unread {
+  border-left: 3px solid var(--primary-color, #2563eb);
+}
+
+.smart-alert-read {
+  opacity: 0.72;
+}
+
+.smart-alert-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.smart-alert-unread-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--primary-color, #2563eb);
+}
+
+.smart-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+@media (max-width: 480px) {
+  .smart-alerts-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+/* =========================================================
+   UPTREND NOTIFICATION CENTRE - FINAL STYLES
+========================================================= */
+
+.smart-alert-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.notification-title-row strong {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-new-label {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(74, 222, 128, 0.12);
+  color: var(--green);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.notification-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.notification-actions button {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.notification-actions button:hover {
+  color: var(--green);
+}
+
+.notification-read {
+  opacity: 0.68;
+}
+
+.notification-unread {
+  border-left: 3px solid var(--green);
+}
+
+.notification-centre-toolbar {
+  gap: 8px;
+}
+
+@media (max-width: 500px) {
+  .notification-centre-toolbar {
+    align-items: flex-start;
+  }
+
+  .notification-centre-filters {
+    width: 100%;
+  }
+
+  .notification-actions {
+    gap: 10px;
+  }
+}

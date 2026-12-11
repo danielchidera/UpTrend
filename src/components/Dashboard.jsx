@@ -300,6 +300,7 @@ function Dashboard({
           .from("uptrend_customers")
           .select("id,name,phone,email")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", {
             ascending: true,
           }),

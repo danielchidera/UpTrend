@@ -2033,11 +2033,12 @@ const handlePaystackPayment = async () => {
         );
 
       case "reports":
-        return (
-          <Reports
-            subscription={subscription}
-          />
-        );
+  return (
+    <Reports
+      branchId={selectedBranchId}
+      subscription={subscription}
+    />
+  );
 
 case "transactions":
   return (
@@ -2082,8 +2083,10 @@ case "transactions":
       subscription={subscription}
       onLogout={handleLogout}
       userId={supabaseUser?.id}
+      onBranchesChanged={refreshAppBranches}
     />
   );
+
       default:
         /*
          * This should no longer be reached for a valid route.
@@ -2122,6 +2125,7 @@ case "transactions":
           activePage={activePage}
           setIsOpen={setSidebarOpen}
           onRecordSale={handleRecordSale}
+          branchId={selectedBranchId}
         />
 
         <section className="command-content">

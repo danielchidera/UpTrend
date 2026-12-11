@@ -924,6 +924,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: editingSupplier ? "supplier_updated" : "supplier_created",
         category: "suppliers",
         description: `${editingSupplier ? "Updated" : "Added"} supplier: ${payload.name}`,
@@ -981,6 +982,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: "supplier_deleted",
         category: "suppliers",
         description: `Deleted supplier: ${supplier.name}`,
@@ -1124,6 +1126,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: "supplier_opening_debt_recorded",
         category: "suppliers",
         description: `Recorded opening debt of ${money(amount)} for ${selectedSupplier.name}`,
@@ -1247,6 +1250,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: "supplier_account_payment_recorded",
         category: "payments",
         description: `Recorded general supplier account payment of ${money(totalPayment)} to ${selectedSupplier.name}`,
@@ -1471,6 +1475,7 @@ function Suppliers({
               "product";
 
         await logAudit({
+          branchId,
           action: "supplier_purchase_recorded",
           category: "purchases",
           description: `Recorded purchase of ${productName} from ${supplierForPurchase?.name || "supplier"}`,
@@ -1495,6 +1500,7 @@ function Suppliers({
 
       if (initialPayment > 0) {
         await logAudit({
+          branchId,
           action: "supplier_payment_recorded",
           category: "payments",
           description: `Recorded batch payment of ${money(initialPayment)} for ${createdPurchases.length} supplier purchase item(s)`,
@@ -1619,6 +1625,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: "supplier_payment_recorded",
         category: "payments",
         description: `Recorded supplier payment of ${money(totalPayment)}`,
@@ -1687,6 +1694,7 @@ function Suppliers({
       if (error) throw error;
 
       await logAudit({
+          branchId,
         action: "supplier_purchase_deleted",
         category: "purchases",
         description: `Deleted supplier purchase: ${

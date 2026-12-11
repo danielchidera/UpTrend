@@ -278,7 +278,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
   const runManualTransaction = async ({ type, amount, category, description, reference, auditAction, auditDescription, details }) => {
     const { error: transactionError } = await supabase.rpc("record_uptrend_manual_financial_transaction", { p_type: type, p_amount: amount, p_category: category, p_description: description || null, p_reference: reference || null, p_branch_id: branchId });
     if (transactionError) throw transactionError;
-    await logAudit({ action: auditAction, category: "finance", description: auditDescription, amount, currency: "NGN", details });
+    await logAudit({ branchId, action: auditAction, category: "finance", description: auditDescription, amount, currency: "NGN", details });
     await loadTransactions();
   };
 
@@ -353,7 +353,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
       const choice = window.prompt(`Select the sale to link:\n\n${options}\n\nEnter the number:`); if (choice === null) return;
       const sale = eligibleSales[Number(choice) - 1]; if (!sale) return window.alert("Invalid sale selection.");
       const { error: linkError } = await supabase.rpc("link_uptrend_finance_transaction_to_sale", { p_transaction_id: selectedTransaction.id, p_sale_id: sale.id, p_branch_id: branchId }); if (linkError) throw linkError;
-      await logAudit({ action: "transaction_linked", category: "finance", description: `Linked transaction to sale ${sale.product_name || sale.id}`, entityType: "finance_transaction", entityId: selectedTransaction.id, amount: selectedTransaction.amount, currency: "NGN", details: { transactionId: selectedTransaction.id, saleId: sale.id, saleProduct: sale.product_name || null, saleTotal: getSaleTotal(sale), transactionType: selectedTransaction.type, transactionCategory: selectedTransaction.category, source: "Finance transaction", destination: `Sale: ${sale.product_name || sale.id}`, linked: true, linkStatus: "linked", relation: "finance_transaction_to_sale" } });
+      await logAudit({ branchId, action: "transaction_linked", category: "finance", description: `Linked transaction to sale ${sale.product_name || sale.id}`, entityType: "finance_transaction", entityId: selectedTransaction.id, amount: selectedTransaction.amount, currency: "NGN", details: { transactionId: selectedTransaction.id, saleId: sale.id, saleProduct: sale.product_name || null, saleTotal: getSaleTotal(sale), transactionType: selectedTransaction.type, transactionCategory: selectedTransaction.category, source: "Finance transaction", destination: `Sale: ${sale.product_name || sale.id}`, linked: true, linkStatus: "linked", relation: "finance_transaction_to_sale" } });
       await loadTransactions();
     } catch (e) { console.error("Transaction linking failed:", e); setError(e?.message || "Unable to link transaction."); }
   };

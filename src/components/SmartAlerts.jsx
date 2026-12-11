@@ -242,8 +242,25 @@ function getTargetProgress(
 function SmartAlerts({
   isOpen = false,
   onAlertsChange,
+  branchId,
 }) {
   const [refreshKey, setRefreshKey] =
+    useState(0);
+
+  /* =======================================================
+     NOTIFICATION CENTRE STATE
+  ======================================================= */
+
+  const [activeFilter, setActiveFilter] =
+    useState("all");
+
+  const [databaseNotifications, setDatabaseNotifications] =
+    useState([]);
+
+  const [notificationsLoaded, setNotificationsLoaded] =
+    useState(false);
+
+  const [notificationRefreshKey, setNotificationRefreshKey] =
     useState(0);
 
   const [
@@ -271,6 +288,108 @@ function SmartAlerts({
       remoteExpenses: [],
       inventoryActivity: [],
     });
+
+  const [remoteDataLoaded, setRemoteDataLoaded] =
+    useState(false);
+
+  /* =======================================================
+     CLEAR DATA WHEN BRANCH CHANGES
+  ======================================================= */
+
+  useEffect(() => {
+    setRemoteDataLoaded(false);
+
+    setRemoteData({
+      products: [],
+      suppliers: [],
+      purchases: [],
+      supplierPayments: [],
+      debts: [],
+      payments: [],
+      customers: [],
+      targets: [],
+      remoteSales: [],
+      remoteExpenses: [],
+      inventoryActivity: [],
+    });
+  }, [branchId]);
+
+  /* =======================================================
+     CLEAR DATABASE NOTIFICATIONS WHEN BRANCH CHANGES
+  ======================================================= */
+
+  useEffect(() => {
+    setDatabaseNotifications([]);
+    setNotificationsLoaded(false);
+  }, [branchId]);
+
+  /* =======================================================
+     STAGE 7B: LOAD DATABASE NOTIFICATIONS
+  ======================================================= */
+
+  useEffect(() => {
+    let active = true;
+
+    const loadDatabaseNotifications = async () => {
+      if (!branchId) {
+        setDatabaseNotifications([]);
+        setNotificationsLoaded(true);
+        return;
+      }
+
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) {
+          throw authError;
+        }
+
+        if (!user || !active) {
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("uptrend_notifications")
+          .select(
+            "id,user_id,branch_id,category,title,message,priority,status,is_read,is_important,source_type,source_id,action_url,dedupe_key,metadata,created_at,read_at,resolved_at"
+          )
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
+          .eq("status", "active")
+          .order("created_at", { ascending: false })
+          .limit(100);
+
+        if (error) {
+          throw error;
+        }
+
+        if (active) {
+          setDatabaseNotifications(data || []);
+          setNotificationsLoaded(true);
+        }
+      } catch (error) {
+        console.error(
+          "Failed to load database notifications:",
+          error
+        );
+
+        if (active) {
+          setDatabaseNotifications([]);
+          setNotificationsLoaded(true);
+        }
+      }
+    };
+
+    setNotificationsLoaded(false);
+    loadDatabaseNotifications();
+
+    return () => {
+      active = false;
+    };
+  }, [branchId, notificationRefreshKey]);
 
   /* =======================================================
      NOTIFICATION PREFERENCES
@@ -537,6 +656,21 @@ function SmartAlerts({
                 }
               )
 
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "uptrend_notifications",
+                  filter: `user_id=eq.${user.id}`,
+                },
+                () => {
+                  setNotificationRefreshKey(
+                    (value) => value + 1
+                  );
+                }
+              )
+
               .subscribe();
         } catch (error) {
           console.error(
@@ -568,14 +702,18 @@ function SmartAlerts({
 
     const loadRemoteAlertsData =
       async () => {
+        setRemoteDataLoaded(false);
+
         try {
           const {
             data: { user },
           } =
             await supabase.auth.getUser();
 
-          if (!user) {
+          if (!user || !branchId) {
             if (active) {
+              setRemoteDataLoaded(false);
+
               setRemoteData({
                 products: [],
                 suppliers: [],
@@ -616,6 +754,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -628,6 +770,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -638,6 +784,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 )
                 .order(
                   "purchase_date",
@@ -656,6 +806,10 @@ function SmartAlerts({
                   "user_id",
                   user.id
                 )
+                .eq(
+                  "branch_id",
+                  branchId
+                )
                 .order(
                   "payment_date",
                   {
@@ -672,6 +826,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -682,6 +840,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -694,6 +856,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -719,6 +885,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -727,6 +897,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 ),
 
               supabase
@@ -737,6 +911,10 @@ function SmartAlerts({
                 .eq(
                   "user_id",
                   user.id
+                )
+                .eq(
+                  "branch_id",
+                  branchId
                 )
                 .order(
                   "occurred_at",
@@ -820,6 +998,8 @@ function SmartAlerts({
               inventoryActivityResult.data ||
               [],
           });
+
+          setRemoteDataLoaded(true);
         } catch (error) {
           console.error(
             "Failed to load Smart Alerts data:",
@@ -833,7 +1013,7 @@ function SmartAlerts({
     return () => {
       active = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, branchId]);
 
   /* =======================================================
      BUILD ALERTS
@@ -2087,14 +2267,225 @@ function SmartAlerts({
        MAXIMUM DISPLAYED ALERTS
     ===================================================== */
 
-    return filteredAlerts.slice(
-      0,
-      8
-    );
+    return filteredAlerts;
   }, [
     remoteData,
     notificationPreferences,
   ]);
+
+  /* =======================================================
+     STAGE 7A: PERSIST SMART ALERTS IN SUPABASE
+  ======================================================= */
+
+  useEffect(() => {
+    let active = true;
+
+    const syncSmartAlerts = async () => {
+      // Never resolve or write alerts while branch data is loading.
+      if (!branchId || !remoteDataLoaded) {
+        return;
+      }
+
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) {
+          throw authError;
+        }
+
+        if (!active || !user) {
+          return;
+        }
+
+        const payload = alerts.map((alert) => ({
+          id: alert.id,
+          type: alert.type,
+          icon: alert.icon,
+          title: alert.title,
+          message: alert.message,
+        }));
+
+        const { data, error } = await supabase.rpc(
+          "sync_uptrend_smart_alerts",
+          {
+            p_branch_id: branchId,
+            p_alerts: payload,
+          }
+        );
+
+        if (error) {
+          throw error;
+        }
+
+        if (active && data) {
+          console.info(
+            "UpTrend Smart Alerts synchronised:",
+            data
+          );
+
+          setNotificationRefreshKey(
+            (value) => value + 1
+          );
+        }
+      } catch (error) {
+        console.error(
+          "Failed to synchronise Smart Alerts:",
+          error
+        );
+      }
+    };
+
+    syncSmartAlerts();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    alerts,
+    branchId,
+    remoteDataLoaded,
+  ]);
+
+  /* =======================================================
+     STAGE 7B: DATABASE NOTIFICATION FILTERS AND ACTIONS
+  ======================================================= */
+
+  const unreadAlerts = useMemo(
+    () =>
+      databaseNotifications.filter(
+        (notification) => !notification.is_read
+      ),
+    [databaseNotifications]
+  );
+
+  const visibleAlerts = useMemo(() => {
+    if (activeFilter === "unread") {
+      return unreadAlerts;
+    }
+
+    if (activeFilter === "important") {
+      return databaseNotifications.filter(
+        (notification) => notification.is_important
+      );
+    }
+
+    return databaseNotifications;
+  }, [
+    databaseNotifications,
+    unreadAlerts,
+    activeFilter,
+  ]);
+
+  const markNotificationRead = useCallback(
+    async (notificationId) => {
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user || !branchId) return;
+
+        const { error } = await supabase
+          .from("uptrend_notifications")
+          .update({
+            is_read: true,
+            read_at: new Date().toISOString(),
+          })
+          .eq("id", notificationId)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId);
+
+        if (error) throw error;
+
+        setNotificationRefreshKey(
+          (value) => value + 1
+        );
+      } catch (error) {
+        console.error(
+          "Failed to mark notification as read:",
+          error
+        );
+      }
+    },
+    [branchId]
+  );
+
+  const toggleNotificationImportant = useCallback(
+    async (notificationId, currentlyImportant) => {
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user || !branchId) return;
+
+        const { error } = await supabase
+          .from("uptrend_notifications")
+          .update({
+            is_important: !currentlyImportant,
+          })
+          .eq("id", notificationId)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId);
+
+        if (error) throw error;
+
+        setNotificationRefreshKey(
+          (value) => value + 1
+        );
+      } catch (error) {
+        console.error(
+          "Failed to update notification importance:",
+          error
+        );
+      }
+    },
+    [branchId]
+  );
+
+  const markAllNotificationsRead = useCallback(
+    async () => {
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user || !branchId) return;
+
+        const { error } = await supabase
+          .from("uptrend_notifications")
+          .update({
+            is_read: true,
+            read_at: new Date().toISOString(),
+          })
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
+          .eq("status", "active")
+          .eq("is_read", false);
+
+        if (error) throw error;
+
+        setNotificationRefreshKey(
+          (value) => value + 1
+        );
+      } catch (error) {
+        console.error(
+          "Failed to mark all notifications as read:",
+          error
+        );
+      }
+    },
+    [branchId]
+  );
 
   /* =======================================================
      CREATE STABLE NOTIFICATION SIGNATURE
@@ -2102,18 +2493,19 @@ function SmartAlerts({
 
   const notificationSignature =
     useMemo(() => {
-      return alerts
+      return databaseNotifications
         .map(
-          (alert) =>
+          (notification) =>
             [
-              alert.id,
-              alert.type,
-              alert.title,
-              alert.message,
+              notification.id,
+              notification.title,
+              notification.message,
+              notification.is_read,
+              notification.is_important,
             ].join("::")
         )
         .join("||");
-    }, [alerts]);
+    }, [databaseNotifications]);
 
   /* =======================================================
      REPORT ALERT STATE TO HEADER
@@ -2125,12 +2517,12 @@ function SmartAlerts({
     }
 
     onAlertsChange({
-      count: alerts.length,
+      count: unreadAlerts.length,
       signature:
         notificationSignature,
     });
   }, [
-    alerts.length,
+    unreadAlerts.length,
     notificationSignature,
     onAlertsChange,
   ]);
@@ -2142,81 +2534,178 @@ function SmartAlerts({
   return (
     <div
       className={`smart-alerts ${
-        isOpen
-          ? "smart-alerts-open"
-          : "smart-alerts-closed"
+        isOpen ? "smart-alerts-open" : "smart-alerts-closed"
       }`}
       aria-hidden={!isOpen}
     >
       <div className="smart-alerts-header">
-
         <div>
-          <span>
-            SMART ALERTS
-          </span>
-
-          <h3>
-            Notifications
-          </h3>
+          <span>SMART ALERTS</span>
+          <h3>Notifications</h3>
         </div>
 
         <div className="smart-alerts-count">
-          {alerts.length}
+          {unreadAlerts.length}
         </div>
-
       </div>
 
-      {alerts.length ===
-      0 ? (
-        <div className="smart-alerts-empty">
+      <div className="notification-centre-toolbar">
+        <div className="notification-centre-filters">
+          <button
+            type="button"
+            className={activeFilter === "all" ? "active" : ""}
+            onClick={() => setActiveFilter("all")}
+          >
+            All <span>{databaseNotifications.length}</span>
+          </button>
 
-          <div className="smart-alerts-empty-icon">
-            ✓
-          </div>
+          <button
+            type="button"
+            className={activeFilter === "unread" ? "active" : ""}
+            onClick={() => setActiveFilter("unread")}
+          >
+            Unread <span>{unreadAlerts.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className={activeFilter === "important" ? "active" : ""}
+            onClick={() => setActiveFilter("important")}
+          >
+            Important
+            <span>
+              {databaseNotifications.filter(
+                (notification) => notification.is_important
+              ).length}
+            </span>
+          </button>
+        </div>
+
+        {unreadAlerts.length > 0 && (
+          <button
+            type="button"
+            className="notification-mark-all"
+            onClick={markAllNotificationsRead}
+          >
+            Mark all as read
+          </button>
+        )}
+      </div>
+
+      {!notificationsLoaded ? (
+        <div className="smart-alerts-empty">
+          <strong>Loading notifications...</strong>
+        </div>
+      ) : visibleAlerts.length === 0 ? (
+        <div className="smart-alerts-empty">
+          <div className="smart-alerts-empty-icon">✓</div>
 
           <strong>
-            No important alerts
+            {activeFilter === "unread"
+              ? "You're all caught up"
+              : activeFilter === "important"
+                ? "No important notifications"
+                : "No important alerts"}
           </strong>
 
           <p>
-            UpTrend will notify you
-            when something needs
-            attention.
+            {activeFilter === "unread"
+              ? "There are no unread notifications at the moment."
+              : activeFilter === "important"
+                ? "Notifications you mark as important will appear here."
+                : "UpTrend will notify you when something needs attention."}
           </p>
-
         </div>
       ) : (
         <div className="smart-alerts-list">
+          {visibleAlerts.map((alert) => {
+            const notificationId = alert.id;
+            const isRead = alert.is_read;
+            const isImportant = alert.is_important;
 
-          {alerts.map(
-            (alert) => (
+            const alertType =
+              alert.metadata?.alert_type ||
+              (
+                alert.priority === "high"
+                  ? "danger"
+                  : alert.priority === "low"
+                    ? "positive"
+                    : "warning"
+              );
+
+            const alertIcon =
+              alert.metadata?.icon ||
+              (
+                alert.category === "inventory"
+                  ? "▣"
+                  : alert.category === "payments"
+                    ? "₦"
+                    : alert.category === "targets"
+                      ? "◎"
+                      : "!"
+              );
+
+            return (
               <article
-                className={`smart-alert smart-alert-${alert.type}`}
-                key={alert.id}
+                className={`smart-alert smart-alert-${alertType} ${
+                  isRead
+                    ? "notification-read"
+                    : "notification-unread"
+                }`}
+                key={notificationId}
               >
                 <div className="smart-alert-icon">
-                  {alert.icon}
+                  {alertIcon}
                 </div>
 
                 <div className="smart-alert-copy">
+                  <div className="notification-title-row">
+                    <strong>{alert.title}</strong>
 
-                  <strong>
-                    {alert.title}
-                  </strong>
+                    {!isRead && (
+                      <span className="notification-new-label">
+                        NEW
+                      </span>
+                    )}
+                  </div>
 
-                  <p>
-                    {alert.message}
-                  </p>
+                  <p>{alert.message}</p>
 
+                  <div className="notification-actions">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleNotificationImportant(
+                          notificationId,
+                          isImportant
+                        )
+                      }
+                    >
+                      {isImportant
+                        ? "★ Important"
+                        : "☆ Mark important"}
+                    </button>
+
+                    {!isRead && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          markNotificationRead(notificationId)
+                        }
+                      >
+                        Mark as read
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
-            )
-          )}
-
+            );
+          })}
         </div>
       )}
     </div>
   );
+
 }
 
 export default SmartAlerts;
