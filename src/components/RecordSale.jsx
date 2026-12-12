@@ -689,8 +689,6 @@ function RecordSale({
     }
 
     if (step === 5) {
-      if (paid > 0.01 && !paymentDate) return "Please select when the payment was received.";
-      if (paid > 0.01 && paymentDate > todayKey) return "Payment date cannot be in the future.";
       if (!["cash", "transfer", "split"].includes(paymentMode)) {
         return "Please select a payment method.";
       }
@@ -700,6 +698,9 @@ function RecordSale({
       const transfer = paymentMode === "cash" ? 0 : Number(transferAmount || 0);
       const paid = cash + transfer;
       const outstanding = total - paid;
+
+      if (paid > 0.01 && !paymentDate) return "Please select when the payment was received.";
+      if (paid > 0.01 && paymentDate > todayKey) return "Payment date cannot be in the future.";
 
       if (!Number.isFinite(total) || total <= 0) {
         return "Please enter a valid selling price first.";
