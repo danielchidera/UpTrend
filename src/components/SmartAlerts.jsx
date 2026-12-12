@@ -278,6 +278,15 @@ function SmartAlerts({
     payments: true,
     salesExpenses: true,
     targets: true,
+    highExpense: true,
+    highExpenseThreshold: 50000,
+    dailySpendingWarning: true,
+    dailySpendingLimit: true,
+    dailyExpenseLimit: 100000,
+    recurringDue: true,
+    recurringOverdue: true,
+    unusualSpending: true,
+    expenseChanges: true,
   });
 
   const [remoteData, setRemoteData] =
@@ -293,6 +302,7 @@ function SmartAlerts({
       remoteSales: [],
       remoteExpenses: [],
       inventoryActivity: [],
+      recurringExpenses: [],
     });
 
   const [remoteDataLoaded, setRemoteDataLoaded] =
@@ -428,6 +438,24 @@ function SmartAlerts({
             saved.salesExpenses !== false,
           targets:
             saved.targets !== false,
+          highExpense:
+            saved.highExpense !== false,
+          highExpenseThreshold:
+            Number(saved.highExpenseThreshold) > 0 ? Number(saved.highExpenseThreshold) : 50000,
+          dailySpendingWarning:
+            saved.dailySpendingWarning !== false,
+          dailySpendingLimit:
+            saved.dailySpendingLimit !== false,
+          dailyExpenseLimit:
+            Number(saved.dailyExpenseLimit) > 0 ? Number(saved.dailyExpenseLimit) : 100000,
+          recurringDue:
+            saved.recurringDue !== false,
+          recurringOverdue:
+            saved.recurringOverdue !== false,
+          unusualSpending:
+            saved.unusualSpending !== false,
+          expenseChanges:
+            saved.expenseChanges !== false,
         });
       };
 
@@ -796,6 +824,7 @@ function SmartAlerts({
                 remoteSales: [],
                 remoteExpenses: [],
                 inventoryActivity: [],
+                recurringExpenses: [],
               });
             }
 
@@ -814,6 +843,7 @@ function SmartAlerts({
             salesResult,
             expensesResult,
             inventoryActivityResult,
+            recurringExpensesResult,
           ] =
             await Promise.all([
               supabase
@@ -998,6 +1028,13 @@ function SmartAlerts({
                   }
                 )
                 .limit(20),
+
+              supabase
+                .from("uptrend_recurring_expenses")
+                .select("id, name, amount, category, next_due_date, active, frequency, branch_id")
+                .eq("user_id", user.id)
+                .eq("branch_id", branchId)
+                .eq("active", true),
             ]);
 
           const errors = [
@@ -1012,6 +1049,7 @@ function SmartAlerts({
             salesResult.error,
             expensesResult.error,
             inventoryActivityResult.error,
+            recurringExpensesResult.error,
           ].filter(Boolean);
 
           if (errors.length > 0) {
@@ -1070,6 +1108,10 @@ function SmartAlerts({
 
             inventoryActivity:
               inventoryActivityResult.data ||
+              [],
+
+            recurringExpenses:
+              recurringExpensesResult.data ||
               [],
           });
 
@@ -2280,6 +2322,100 @@ function SmartAlerts({
     }
 
     /* =====================================================
+       EXPENSE SPENDING ALERTS (CURRENT BRANCH ONLY)
+    ===================================================== */
+
+    const expenseLimit = Number(notificationPreferences.dailyExpenseLimit || 0);
+    const highExpenseThreshold = Number(notificationPreferences.highExpenseThreshold || 0);
+    const todayExpenses = expenses.filter((expense) => expense.expense_date === today);
+    const todaySpend = todayExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+
+    if (notificationPreferences.highExpense && highExpenseThreshold > 0) {
+      const highExpense = expenses
+        .filter((expense) => Number(expense.amount || 0) >= highExpenseThreshold)
+        .sort((a, b) => String(b.expense_date || "").localeCompare(String(a.expense_date || "")))[0];
+
+      if (highExpense) {
+        result.push({
+          id: "expense-high-value",
+          type: "warning",
+          icon: "₦",
+          title: "High-value expense recorded",
+          message: `${highExpense.name || "An expense"} was recorded for ${formatMoney(highExpense.amount)}, meeting your high-value threshold of ${formatMoney(highExpenseThreshold)}.`,
+        });
+      }
+    }
+
+    if (expenseLimit > 0 && todaySpend > 0) {
+      const spendPercent = (todaySpend / expenseLimit) * 100;
+
+      if (notificationPreferences.dailySpendingLimit && spendPercent >= 100) {
+        result.push({
+          id: "expense-daily-limit",
+          type: "danger",
+          icon: "₦",
+          title: "Daily spending limit reached",
+          message: `Today's branch expenses are ${formatMoney(todaySpend)}, which is ${spendPercent.toFixed(0)}% of your ${formatMoney(expenseLimit)} daily limit.`,
+        });
+      } else if (notificationPreferences.dailySpendingWarning && spendPercent >= 80) {
+        result.push({
+          id: "expense-daily-warning",
+          type: "warning",
+          icon: "₦",
+          title: "Daily spending is approaching its limit",
+          message: `Today's branch expenses are ${formatMoney(todaySpend)}, reaching ${spendPercent.toFixed(0)}% of your ${formatMoney(expenseLimit)} daily limit.`,
+        });
+      }
+    }
+
+    if (notificationPreferences.unusualSpending) {
+      const previousSevenDays = expenses.filter((expense) =>
+        expense.expense_date >= getDaysAgo(7) && expense.expense_date < today
+      );
+      const previousSpend = previousSevenDays.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+      const averageDailySpend = previousSpend / 7;
+
+      if (averageDailySpend > 0 && todaySpend >= averageDailySpend * 2) {
+        result.push({
+          id: "expense-unusual-spending",
+          type: "warning",
+          icon: "↗",
+          title: "Unusual spending detected",
+          message: `Today's expenses are ${formatMoney(todaySpend)}, at least twice this branch's average daily spending over the previous seven days (${formatMoney(averageDailySpend)}).`,
+        });
+      }
+    }
+
+    const dueRecurring = remoteData.recurringExpenses.filter((item) =>
+      item.next_due_date && item.next_due_date >= today && item.next_due_date <= dueSoonEnd
+    );
+    const overdueRecurring = remoteData.recurringExpenses.filter((item) =>
+      item.next_due_date && item.next_due_date < today
+    );
+
+    if (notificationPreferences.recurringDue && dueRecurring.length > 0) {
+      const firstDue = dueRecurring.sort((a, b) => a.next_due_date.localeCompare(b.next_due_date))[0];
+      result.push({
+        id: "expense-recurring-due",
+        type: "warning",
+        icon: "↻",
+        title: "Recurring expense due soon",
+        message: `${firstDue.name} (${formatMoney(firstDue.amount)}) is due on ${firstDue.next_due_date}. ${dueRecurring.length > 1 ? `${dueRecurring.length} recurring expenses are due within three days.` : ""}`,
+      });
+    }
+
+    if (notificationPreferences.recurringOverdue && overdueRecurring.length > 0) {
+      const firstOverdue = overdueRecurring.sort((a, b) => a.next_due_date.localeCompare(b.next_due_date))[0];
+      result.push({
+        id: "expense-recurring-overdue",
+        type: "danger",
+        icon: "!",
+        title: "Recurring expense overdue",
+        message: `${firstOverdue.name} (${formatMoney(firstOverdue.amount)}) was due on ${firstOverdue.next_due_date} and has not been advanced to its next schedule.`,
+      });
+    }
+
+    /* =====================================================
        APPLY NOTIFICATION PREFERENCES
     ===================================================== */
 
@@ -2312,6 +2448,16 @@ function SmartAlerts({
           ].includes(id)
         ) {
           return notificationPreferences.payments;
+        }
+
+        if (id.startsWith("expense-")) {
+          if (id === "expense-high-value") return notificationPreferences.highExpense;
+          if (id === "expense-daily-warning") return notificationPreferences.dailySpendingWarning;
+          if (id === "expense-daily-limit") return notificationPreferences.dailySpendingLimit;
+          if (id === "expense-unusual-spending") return notificationPreferences.unusualSpending;
+          if (id === "expense-recurring-due") return notificationPreferences.recurringDue;
+          if (id === "expense-recurring-overdue") return notificationPreferences.recurringOverdue;
+          return notificationPreferences.salesExpenses;
         }
 
         if (

@@ -612,6 +612,15 @@ const handleDisableAppLock = async () => {
       payments: true,
       salesExpenses: true,
       targets: true,
+      highExpense: true,
+      highExpenseThreshold: 50000,
+      dailySpendingWarning: true,
+      dailySpendingLimit: true,
+      dailyExpenseLimit: 100000,
+      recurringDue: true,
+      recurringOverdue: true,
+      unusualSpending: true,
+      expenseChanges: true,
     });
 
   const [notificationLoading, setNotificationLoading] =
@@ -797,6 +806,24 @@ const handleDisableAppLock = async () => {
 
     setSecuritySaving(true);
 
+    const highExpenseThreshold = Number(notificationPreferences.highExpenseThreshold);
+    const dailyExpenseLimit = Number(notificationPreferences.dailyExpenseLimit);
+
+    if (
+      (notificationPreferences.highExpense && (!Number.isFinite(highExpenseThreshold) || highExpenseThreshold <= 0)) ||
+      ((notificationPreferences.dailySpendingWarning || notificationPreferences.dailySpendingLimit) && (!Number.isFinite(dailyExpenseLimit) || dailyExpenseLimit <= 0))
+    ) {
+      setNotificationError("Enter a valid amount greater than zero for each enabled spending threshold.");
+      setNotificationSaving(false);
+      return;
+    }
+
+    const preferencesToSave = {
+      ...notificationPreferences,
+      highExpenseThreshold,
+      dailyExpenseLimit,
+    };
+
     const { error } =
       await supabase.auth.updateUser({
         password: newPassword,
@@ -934,6 +961,28 @@ const handleDisableAppLock = async () => {
           preferences.salesExpenses !== false,
         targets:
           preferences.targets !== false,
+        highExpense:
+          preferences.highExpense !== false,
+        highExpenseThreshold:
+          Number(preferences.highExpenseThreshold) > 0
+            ? Number(preferences.highExpenseThreshold)
+            : 50000,
+        dailySpendingWarning:
+          preferences.dailySpendingWarning !== false,
+        dailySpendingLimit:
+          preferences.dailySpendingLimit !== false,
+        dailyExpenseLimit:
+          Number(preferences.dailyExpenseLimit) > 0
+            ? Number(preferences.dailyExpenseLimit)
+            : 100000,
+        recurringDue:
+          preferences.recurringDue !== false,
+        recurringOverdue:
+          preferences.recurringOverdue !== false,
+        unusualSpending:
+          preferences.unusualSpending !== false,
+        expenseChanges:
+          preferences.expenseChanges !== false,
       });
 
       setNotificationLoading(false);
@@ -1065,7 +1114,7 @@ const handleDisableAppLock = async () => {
       await supabase.auth.updateUser({
         data: {
           notification_preferences:
-            notificationPreferences,
+            preferencesToSave,
         },
       });
 
@@ -1797,6 +1846,72 @@ const handleDisableAppLock = async () => {
                       <span className="notification-toggle" />
 
                     </label>
+
+                    <div className="notification-expense-settings">
+                      <h4>Expense alerts</h4>
+                      <p>Set the spending limits and choose which expense events should notify you.</p>
+
+                      {[
+                        ["highExpense", "High-value expense", "Alert when a single expense reaches your chosen amount."],
+                        ["dailySpendingWarning", "Daily spending warning", "Warn when today's expenses reach 80% of the daily limit."],
+                        ["dailySpendingLimit", "Daily spending limit", "Alert when today's expenses reach or exceed the daily limit."],
+                        ["recurringDue", "Recurring expense due", "Remind you when a recurring expense is due within three days."],
+                        ["recurringOverdue", "Recurring expense overdue", "Alert when a recurring expense passes its due date."],
+                        ["unusualSpending", "Unusual spending", "Compare this branch's daily spending with its recent average."],
+                        ["expenseChanges", "Expense edited or deleted", "Notify when another authorised staff member changes or deletes an expense."]
+                      ].map(([key, title, description]) => (
+                        <label
+                          className={`notification-preference ${!notificationPreferences.enabled ? "disabled" : ""}`}
+                          key={key}
+                        >
+                          <div className="notification-preference-copy">
+                            <strong>{title}</strong>
+                            <span>{description}</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={notificationPreferences[key]}
+                            disabled={!notificationPreferences.enabled}
+                            onChange={(event) => setNotificationPreferences((current) => ({
+                              ...current,
+                              [key]: event.target.checked,
+                            }))}
+                          />
+                          <span className="notification-toggle" />
+                        </label>
+                      ))}
+
+                      <div className="notification-threshold-grid">
+                        <label>
+                          <span>High-value expense threshold (₦)</span>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={notificationPreferences.highExpenseThreshold}
+                            disabled={!notificationPreferences.enabled || !notificationPreferences.highExpense}
+                            onChange={(event) => setNotificationPreferences((current) => ({
+                              ...current,
+                              highExpenseThreshold: event.target.value,
+                            }))}
+                          />
+                        </label>
+                        <label>
+                          <span>Daily spending limit (₦)</span>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={notificationPreferences.dailyExpenseLimit}
+                            disabled={!notificationPreferences.enabled || (!notificationPreferences.dailySpendingWarning && !notificationPreferences.dailySpendingLimit)}
+                            onChange={(event) => setNotificationPreferences((current) => ({
+                              ...current,
+                              dailyExpenseLimit: event.target.value,
+                            }))}
+                          />
+                        </label>
+                      </div>
+                    </div>
 
                   </div>
 
