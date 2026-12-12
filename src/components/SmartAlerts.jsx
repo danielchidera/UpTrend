@@ -327,6 +327,7 @@ function SmartAlerts({
       remoteSales: [],
       remoteExpenses: [],
       inventoryActivity: [],
+      recurringExpenses: [],
     });
   }, [branchId]);
 
@@ -2386,10 +2387,14 @@ function SmartAlerts({
       }
     }
 
-    const dueRecurring = remoteData.recurringExpenses.filter((item) =>
+    const recurringExpenses = Array.isArray(remoteData.recurringExpenses)
+      ? remoteData.recurringExpenses
+      : [];
+
+    const dueRecurring = recurringExpenses.filter((item) =>
       item.next_due_date && item.next_due_date >= today && item.next_due_date <= dueSoonEnd
     );
-    const overdueRecurring = remoteData.recurringExpenses.filter((item) =>
+    const overdueRecurring = recurringExpenses.filter((item) =>
       item.next_due_date && item.next_due_date < today
     );
 
