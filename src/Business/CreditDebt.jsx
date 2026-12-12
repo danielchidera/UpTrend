@@ -570,7 +570,10 @@ function CreditDebt({
           .from("uptrend_credit_debt_payments")
           .insert({
             debt_id: selectedDebt.id,
-            user_id: user.id,
+            // A repayment must inherit the exact scope of its debt.
+            // Do not rely on the default-branch trigger here.
+            user_id: selectedDebt.user_id,
+            branch_id: selectedDebt.branch_id,
             amount,
             payment_date: paymentForm.paymentDate,
             payment_method:
@@ -621,7 +624,8 @@ function CreditDebt({
             status: newStatus,
           })
           .eq("id", selectedDebt.id)
-          .eq("user_id", user.id);
+          .eq("user_id", selectedDebt.user_id)
+          .eq("branch_id", selectedDebt.branch_id);
 
       if (debtUpdateError) {
         /*
