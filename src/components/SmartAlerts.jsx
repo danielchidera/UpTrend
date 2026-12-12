@@ -260,6 +260,12 @@ function SmartAlerts({
   const [notificationsLoaded, setNotificationsLoaded] =
     useState(false);
 
+  const [deletingNotifications, setDeletingNotifications] =
+    useState([]);
+
+  const [deletingAllRead, setDeletingAllRead] =
+    useState(false);
+
   const [notificationRefreshKey, setNotificationRefreshKey] =
     useState(0);
 
@@ -2555,6 +2561,99 @@ function SmartAlerts({
     [branchId]
   );
 
+  const deleteNotification = useCallback(
+    async (notificationId) => {
+      if (!branchId) return;
+
+      setDeletingNotifications((previous) => [
+        ...previous,
+        notificationId,
+      ]);
+
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user) throw new Error("User not authenticated.");
+
+        const { error } = await supabase
+          .from("uptrend_notifications")
+          .delete()
+          .eq("id", notificationId)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
+          .eq("status", "active")
+          .eq("is_read", true);
+
+        if (error) throw error;
+
+        setDatabaseNotifications((previous) =>
+          previous.filter(
+            (item) => item.id !== notificationId
+          )
+        );
+      } catch (error) {
+        console.error("Failed to delete notification:", error);
+      } finally {
+        setDeletingNotifications((previous) =>
+          previous.filter((id) => id !== notificationId)
+        );
+      }
+    },
+    [branchId]
+  );
+
+  const deleteAllReadNotifications = useCallback(
+    async () => {
+      if (!branchId || deletingAllRead) return;
+
+      const confirmed = window.confirm(
+        "Delete all read notifications in this branch? This cannot be undone."
+      );
+
+      if (!confirmed) return;
+
+      setDeletingAllRead(true);
+
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user) throw new Error("User not authenticated.");
+
+        const { error } = await supabase
+          .from("uptrend_notifications")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
+          .eq("status", "active")
+          .eq("is_read", true);
+
+        if (error) throw error;
+
+        setDatabaseNotifications((previous) =>
+          previous.filter(
+            (notification) => !notification.is_read
+          )
+        );
+      } catch (error) {
+        console.error(
+          "Failed to delete read notifications:",
+          error
+        );
+      } finally {
+        setDeletingAllRead(false);
+      }
+    },
+    [branchId, deletingAllRead]
+  );
+
   /* =======================================================
      CREATE STABLE NOTIFICATION SIGNATURE
   ======================================================= */
@@ -2647,6 +2746,21 @@ function SmartAlerts({
             onClick={markAllNotificationsRead}
           >
             Mark all as read
+          </button>
+        )}
+
+        {databaseNotifications.some(
+          (notification) => notification.is_read
+        ) && (
+          <button
+            type="button"
+            className="notification-delete-all"
+            onClick={deleteAllReadNotifications}
+            disabled={deletingAllRead}
+          >
+            {deletingAllRead
+              ? "Deleting..."
+              : "Delete all read"}
           </button>
         )}
       </div>
@@ -2753,6 +2867,23 @@ function SmartAlerts({
                         }
                       >
                         Mark as read
+                      </button>
+                    )}
+
+                    {isRead && (
+                      <button
+                        type="button"
+                        className="notification-delete"
+                        onClick={() =>
+                          deleteNotification(notificationId)
+                        }
+                        disabled={deletingNotifications.includes(
+                          notificationId
+                        )}
+                      >
+                        {deletingNotifications.includes(notificationId)
+                          ? "Deleting..."
+                          : "Delete"}
                       </button>
                     )}
                   </div>

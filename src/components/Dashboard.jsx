@@ -243,7 +243,7 @@ function Dashboard({
         supabase
           .from("uptrend_sale_payments")
           .select(
-            "sale_id,amount,payment_method,finance_transaction_id,created_at"
+            "sale_id,amount,payment_method,finance_transaction_id,payment_date,created_at"
           )
           .eq("user_id", user.id)
           .eq("branch_id", branchId),
@@ -313,7 +313,7 @@ function Dashboard({
         supabase
           .from("uptrend_finance_transactions")
           .select(
-            "id,type,amount,status,category,metadata,description,reference,created_at"
+            "id,type,amount,status,category,metadata,description,reference,created_at,bank_transaction_at"
           )
           .eq("user_id", user.id)
           .eq("branch_id", branchId)
@@ -556,7 +556,8 @@ function Dashboard({
             financeTransactionId:
               payment.finance_transaction_id || null,
             date:
-              payment.created_at || "",
+              payment.payment_date || payment.created_at || "",
+            createdAt: payment.created_at || "",
           })
         );
 
@@ -609,6 +610,8 @@ function Dashboard({
             description: transaction.description,
             reference: transaction.reference,
             createdAt: transaction.created_at,
+            effectiveAt: transaction.bank_transaction_at || transaction.created_at,
+            hasVerifiedEffectiveDate: Boolean(transaction.bank_transaction_at),
           })
         );
 
@@ -991,41 +994,9 @@ function Dashboard({
           0
         );
 
-    // A debt payment is an initial sale payment if the same
-    // sale, amount and exact creation timestamp exist in both ledgers.
-    // Keep the sale-ledger entry and exclude the duplicate debt entry.
-    const isDuplicateInitialDebtPayment = (payment) => {
-      const debt = customerDebts.find(
-        (item) => item.id === payment.debt_id
-      );
-
-      if (!debt?.sale_id || !payment.created_at) {
-        return false;
-      }
-
-      const paymentTime = new Date(payment.created_at).getTime();
-
-      if (!Number.isFinite(paymentTime)) {
-        return false;
-      }
-
-      return salePayments.some((salePayment) => {
-        if (salePayment.saleId !== debt.sale_id) {
-          return false;
-        }
-
-        const salePaymentTime = new Date(salePayment.date).getTime();
-
-        return (
-          Number.isFinite(salePaymentTime) &&
-          salePaymentTime === paymentTime &&
-          Math.abs(
-            Number(salePayment.amount || 0) -
-            Number(payment.amount || 0)
-          ) < 0.001
-        );
-      });
-    };
+    // Use the explicit foreign key for mirrored initial sale payments.
+    const isDuplicateInitialDebtPayment = (payment) =>
+      Boolean(payment.source_sale_payment_id);
 
     const cashDebtRepayments = customerDebtPayments.reduce(
       (sum, payment) => {
@@ -1375,18 +1346,20 @@ function Dashboard({
     selectedDateInventory.units;
 
   const selectedDateBalance = useMemo(() => {
-    const endOfSelectedDate =
-      new Date(`${selectedDate}T23:59:59.999`);
+    const localDateKey = (value) => {
+      if (!value) return "";
+      if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, "0");
+      const day = String(date.getDate()).padStart(2, "0");
+      return `${year}-${month}-${day}`;
+    };
 
     const isOnOrBeforeSelectedDate = (value) => {
-      if (!value) return false;
-
-      const date = new Date(value);
-
-      return (
-        !Number.isNaN(date.getTime()) &&
-        date <= endOfSelectedDate
-      );
+      const key = localDateKey(value);
+      return Boolean(key) && key <= selectedDate;
     };
 
     // CASH
@@ -1421,39 +1394,9 @@ const selectedCashDebtPayments =
       return sum;
     }
 
-    const debt = customerDebts.find(
-      (item) => item.id === payment.debt_id
-    );
-
-    // Exclude an initial payment duplicated in the sale ledger.
-    // Match by sale, amount, and a short creation-time window.
-    const paymentTime = new Date(
-      payment.created_at || payment.payment_date
-    ).getTime();
-
-    const isInitialPayment =
-      Boolean(debt?.sale_id) &&
-      Number.isFinite(paymentTime) &&
-      salePayments.some((salePayment) => {
-        if (salePayment.saleId !== debt.sale_id) {
-          return false;
-        }
-
-        const salePaymentTime = new Date(
-          salePayment.date
-        ).getTime();
-
-        return (
-          Number.isFinite(salePaymentTime) &&
-          salePaymentTime === paymentTime &&
-          Math.abs(
-            Number(salePayment.amount || 0) -
-            Number(payment.amount || 0)
-          ) < 0.001
-        );
-      });
-
-    return isInitialPayment
+    // Initial sale payments are mirrored in the debt ledger. Use the stable FK,
+    // never a timestamp/amount guess, to avoid counting them twice.
+    return payment.source_sale_payment_id
       ? sum
       : sum + Number(payment.amount || 0);
   }, 0);
@@ -1508,7 +1451,7 @@ const selectedCashDebtPayments =
           transaction.status === "completed" &&
           transaction.type === "credit" &&
           String(transaction.category || "").toLowerCase() === "cash_deposit" &&
-          isOnOrBeforeSelectedDate(transaction.createdAt)
+          isOnOrBeforeSelectedDate(transaction.effectiveAt || transaction.createdAt)
       )
       .reduce(
         (sum, transaction) =>
@@ -1522,7 +1465,7 @@ const selectedCashDebtPayments =
           transaction.status === "completed" &&
           transaction.type === "debit" &&
           String(transaction.category || "").toLowerCase() === "cash_withdrawal" &&
-          isOnOrBeforeSelectedDate(transaction.createdAt)
+          isOnOrBeforeSelectedDate(transaction.effectiveAt || transaction.createdAt)
       )
       .reduce(
         (sum, transaction) =>
@@ -1550,7 +1493,7 @@ const selectedCashDebtPayments =
             transaction.status === "completed" &&
             transaction.type === "credit" &&
             isOnOrBeforeSelectedDate(
-              transaction.createdAt
+              transaction.effectiveAt || transaction.createdAt
             )
         )
         .reduce(
@@ -1566,7 +1509,7 @@ const selectedCashDebtPayments =
             transaction.status === "completed" &&
             transaction.type === "debit" &&
             isOnOrBeforeSelectedDate(
-              transaction.createdAt
+              transaction.effectiveAt || transaction.createdAt
             )
         )
         .reduce(
@@ -1595,40 +1538,14 @@ const selectedCashDebtPayments =
           return sum;
         }
 
-        // Do not add a debt repayment separately if a completed
-        // finance transaction already represents the same amount
-        // near the payment's recorded timestamp.
-        const paymentTime = new Date(
-          payment.created_at || payment.payment_date
-        ).getTime();
+        // Initial sale payments are mirrored in the debt ledger and are
+        // already represented by their sale-payment / linked bank transaction.
+        // Exclude those mirrors so the receipt is never counted twice.
+        if (payment.source_sale_payment_id) return sum;
 
-        const alreadyInFinanceLedger =
-          Number.isFinite(paymentTime) &&
-          financeTransactions.some((transaction) => {
-            if (
-              transaction.status !== "completed" ||
-              transaction.type !== "credit" ||
-              Math.abs(
-                Number(transaction.amount || 0) -
-                Number(payment.amount || 0)
-              ) >= 0.001
-            ) {
-              return false;
-            }
-
-            const transactionTime = new Date(
-              transaction.createdAt
-            ).getTime();
-
-            return (
-              Number.isFinite(transactionTime) &&
-              Math.abs(transactionTime - paymentTime) <= 120000
-            );
-          });
-
-        return alreadyInFinanceLedger
-          ? sum
-          : sum + Number(payment.amount || 0);
+        // Later debt repayments have no finance-transaction foreign key.
+        // Count the repayment ledger row once.
+        return sum + Number(payment.amount || 0);
       }, 0);
 
     const closingBank =
@@ -1842,43 +1759,8 @@ const selectedCashDebtPayments =
           return false;
         }
 
-        const debt = customerDebts.find(
-          (item) => item.id === payment.debt_id
-        );
-
-        if (!debt?.sale_id || !payment.created_at || !debt.created_at) {
-          return true;
-        }
-
-        const paymentTime = new Date(payment.created_at).getTime();
-        const debtCreatedTime = new Date(debt.created_at).getTime();
-
-        if (
-          !Number.isFinite(paymentTime) ||
-          !Number.isFinite(debtCreatedTime) ||
-          paymentTime !== debtCreatedTime
-        ) {
-          return true;
-        }
-
-        return !salePayments.some((salePayment) => {
-          if (salePayment.saleId !== debt.sale_id) {
-            return false;
-          }
-
-          const salePaymentTime = new Date(
-            salePayment.date
-          ).getTime();
-
-          return (
-            Number.isFinite(salePaymentTime) &&
-            salePaymentTime === paymentTime &&
-            Math.abs(
-              Number(salePayment.amount || 0) -
-              Number(payment.amount || 0)
-            ) < 0.001
-          );
-        });
+        // Initial sale-payment mirrors are linked explicitly in the database.
+        return !payment.source_sale_payment_id;
       })
       .reduce(
         (sum, payment) =>

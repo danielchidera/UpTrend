@@ -484,3 +484,39 @@
     gap: 10px;
   }
 }
+
+
+/* =========================================================
+   NOTIFICATION DELETION ACTIONS
+========================================================= */
+
+.notification-delete-all {
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: #ef6b6b;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notification-delete {
+  color: #ef6b6b !important;
+}
+
+.notification-delete:hover,
+.notification-delete-all:hover {
+  color: #ff4545 !important;
+}
+
+.notification-delete:disabled,
+.notification-delete-all:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 500px) {
+  .notification-delete-all {
+    margin-left: 0;
+  }
+}

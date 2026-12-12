@@ -240,6 +240,7 @@ function Expenses({
               category: transaction.category || "",
               reference: transaction.reference || "",
               createdAt: transaction.created_at,
+              effectiveAt: transaction.bank_transaction_at || transaction.created_at,
             })));
           }
 
@@ -263,7 +264,7 @@ function Expenses({
 
           supabase
             .from("uptrend_finance_transactions")
-            .select("id,type,amount,status,description,category,reference,created_at")
+            .select("id,type,amount,status,description,category,reference,created_at,bank_transaction_at")
             .eq("user_id", user.id)
             .eq("branch_id", branchId)
             .eq("type", "debit")
@@ -370,6 +371,7 @@ function Expenses({
                 category: transaction.category || "",
                 reference: transaction.reference || "",
                 createdAt: transaction.created_at,
+              effectiveAt: transaction.bank_transaction_at || transaction.created_at,
               }))
           );
         }
@@ -1414,7 +1416,8 @@ financeTransactionId:
         );
 
         setError(
-          "We couldn't update this expense. Please try again."
+          saveError?.message ||
+            "We couldn't update this expense. Please try again."
         );
         setIsSaving(false);
 
@@ -2241,7 +2244,7 @@ financeTransactionId:
                                   {transaction.description ||
                                     transaction.category ||
                                     transaction.reference ||
-                                    new Date(transaction.createdAt).toLocaleString()}
+                                    new Date(transaction.effectiveAt || transaction.createdAt).toLocaleString()}
                                 </option>
                               ))}
                           </select>

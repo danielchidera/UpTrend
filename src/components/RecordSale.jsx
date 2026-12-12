@@ -21,6 +21,34 @@ function getToday() {
   return `${year}-${month}-${day}`;
 }
 
+function toLagosEffectiveTimestamp(dateOnly) {
+  // Noon in Lagos avoids date shifts when a date-only value is converted to UTC.
+  return new Date(`${dateOnly}T12:00:00+01:00`).toISOString();
+}
+
+async function syncLinkedTransferEffectiveDates(payments, userId, branchId) {
+  const transferPayments = payments.filter(
+    (payment) =>
+      payment.payment_method === "transfer" &&
+      payment.finance_transaction_id
+  );
+
+  for (const payment of transferPayments) {
+    const { error } = await supabase
+      .from("uptrend_finance_transactions")
+      .update({ bank_transaction_at: toLagosEffectiveTimestamp(payment.payment_date) })
+      .eq("id", payment.finance_transaction_id)
+      .eq("user_id", userId)
+      .eq("branch_id", branchId);
+
+    if (error) {
+      throw new Error(
+        `The sale was saved, but its linked bank transaction date could not be updated: ${error.message}`
+      );
+    }
+  }
+}
+
 function createEmptySale(date = getToday()) {
   return {
     date,
@@ -74,6 +102,7 @@ function RecordSale({
   );
   const [cashAmount, setCashAmount] = useState("");
   const [transferAmount, setTransferAmount] = useState("");
+  const [paymentDate, setPaymentDate] = useState(getToday());
   const [customerId, setCustomerId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [receiptSale, setReceiptSale] = useState(null);
@@ -175,6 +204,7 @@ function RecordSale({
     );
     setCashAmount("");
     setTransferAmount("");
+    setPaymentDate(getToday());
     setCustomerId("");
     setDueDate("");
     setEditingPaymentsLoaded(!editingSale);
@@ -192,6 +222,7 @@ function RecordSale({
     setReceiptSale(null);
     setCashAmount("");
     setTransferAmount("");
+    setPaymentDate(getToday());
     setCustomerId("");
     setDueDate("");
     setEditingPaymentsLoaded(!editingSale);
@@ -247,7 +278,7 @@ function RecordSale({
           const [cachedProducts, cachedCustomers, cachedTransactions] =
             await Promise.all([
               getCachedRecords("products", user.id, activeBranchId),
-              getCachedRecords("customers", user.id),
+              getCachedRecords("customers", user.id, activeBranchId),
               getCachedRecords("financeTransactions", user.id, activeBranchId),
             ]);
 
@@ -317,6 +348,7 @@ function RecordSale({
             .from("uptrend_customers")
             .select("id, name, phone, email")
             .eq("user_id", user.id)
+            .eq("branch_id", activeBranchId)
             .order("name", { ascending: true }),
           supabase
             .from("uptrend_finance_transactions")
@@ -404,7 +436,7 @@ function RecordSale({
           const [paymentsResult, debtResult] = await Promise.all([
             supabase
               .from("uptrend_sale_payments")
-              .select("payment_method, amount, finance_transaction_id")
+              .select("payment_method, amount, finance_transaction_id, payment_date")
               .eq("sale_id", editingSale.id)
               .eq("user_id", user.id)
               .eq("branch_id", activeBranchId),
@@ -433,6 +465,7 @@ function RecordSale({
           const transferRow = editingPayments.find(
             (item) => item.payment_method === "transfer"
           );
+          setPaymentDate(editingPayments[0]?.payment_date || getToday());
 
           setCashAmount(String(originalCash));
           setTransferAmount(String(originalTransfer));
@@ -488,7 +521,7 @@ function RecordSale({
 
         const cacheResults = await Promise.allSettled([
           saveCachedRecords("products", user.id, productsResult.data || [], activeBranchId),
-          saveCachedRecords("customers", user.id, customersResult.data || []),
+          saveCachedRecords("customers", user.id, customersResult.data || [], activeBranchId),
           saveCachedRecords(
             "financeTransactions",
             user.id,
@@ -564,6 +597,7 @@ function RecordSale({
     setPaymentMode("cash");
     setCashAmount("");
     setTransferAmount("");
+    setPaymentDate(getToday());
     setCustomerId("");
     setDueDate("");
     setEditingPaymentsLoaded(true);
@@ -588,7 +622,7 @@ function RecordSale({
             { target: ".record-wizard-calculation", title: "Step 4 — Selling Price and Profit", text: "Enter the total selling amount for the sale, not the price per unit. UpTrend calculates total product cost from cost price multiplied by quantity, then shows the estimated gross profit or loss." },
             { target: ".payment-method-options", title: "Step 5 — Choose a Payment Method", text: "Cash means the customer pays physically. Transfer means payment comes through the bank. Cash + Transfer allows the customer to split the payment between both methods." },
             { target: ".transfer-link-box", title: "Enter and Link Payments", text: "Enter the amount received now. For split payments, enter both the cash and transfer portions. A transfer must be linked to a matching completed bank money-in transaction already recorded in Transactions." },
-            { target: ".split-payment-summary", title: "Split Payment Breakdown", text: "For a split payment, Sale Total is the full selling amount, Paid is the combined cash and transfer received, and Remaining is the unpaid balance. Both payment portions must be positive and must not exceed the sale total." },
+            { target: ".split-payment-summary", title: "Split Payment Breakdown", text: "For a split payment, Sale Total is the full selling amount, Paid is the combined cash and transfer received, and Remaining is the unpaid balance. Enter the amounts actually received. Either portion may be zero, and their combined total must not exceed the sale total." },
             { target: ".customer-payment-summary", title: "Initial Payment and Outstanding Balance", text: "This summary compares the full sale value with the amount received and the amount still outstanding. Any unpaid balance remains a customer debt." },
             { target: ".record-field", title: "Payment Due Date", text: "When the customer has an outstanding balance, choose the date the remaining amount is expected. The due date cannot be earlier than the sale date." },
             { target: ".record-modal-footer", title: "Save Your Sale", text: "Continue validates the current step. Back returns to the previous step. On the final step, Save Sale records the transaction. Record Another Sale saves this one and clears the form for another entry using the same sale date. Update Sale appears when editing an existing record." },
@@ -607,6 +641,7 @@ function RecordSale({
     setPaymentMode("cash");
     setCashAmount("");
     setTransferAmount("");
+    setPaymentDate(getToday());
     setCustomerId("");
     setDueDate("");
     setModalOpen(false);
@@ -654,6 +689,8 @@ function RecordSale({
     }
 
     if (step === 5) {
+      if (paid > 0.01 && !paymentDate) return "Please select when the payment was received.";
+      if (paid > 0.01 && paymentDate > todayKey) return "Payment date cannot be in the future.";
       if (!["cash", "transfer", "split"].includes(paymentMode)) {
         return "Please select a payment method.";
       }
@@ -669,7 +706,6 @@ function RecordSale({
       }
       if (!Number.isFinite(cash) || cash < 0) return "Cash amount cannot be negative.";
       if (!Number.isFinite(transfer) || transfer < 0) return "Transfer amount cannot be negative.";
-      if (paid <= 0.01) return "Enter the amount received from the customer.";
       if (paid > total + 0.01) {
         return "Initial payment cannot be greater than the sale total.";
       }
@@ -776,6 +812,7 @@ function RecordSale({
           payment_method: "cash",
           amount: cashPayment,
           finance_transaction_id: null,
+          payment_date: paymentDate,
         });
       }
       if (transferPayment > 0.01) {
@@ -783,6 +820,7 @@ function RecordSale({
           payment_method: "transfer",
           amount: transferPayment,
           finance_transaction_id: sale.financeTransactionId,
+          payment_date: paymentDate,
         });
       }
 
@@ -804,6 +842,7 @@ function RecordSale({
         );
 
         if (saleError) throw saleError;
+        await syncLinkedTransferEffectiveDates(payments, user.id, saveBranchId);
         if (!updatedSaleRow) {
           throw new Error("The sale was updated, but no updated record was returned.");
         }
@@ -852,6 +891,7 @@ function RecordSale({
       );
 
       if (salesError) throw salesError;
+      await syncLinkedTransferEffectiveDates(payments, user.id, saveBranchId);
       if (!insertedSale) throw new Error("The sale was not returned after saving.");
       if (!isSaveContextCurrent()) return;
 
@@ -1216,9 +1256,21 @@ function RecordSale({
                   <div className="record-wizard-icon">₦</div>
                   <h4>How did the customer pay?</h4>
                   <p>
-                    Enter the customer's initial payment. Any unpaid amount
+                    Enter the customer's initial payment. You may enter ₦0 if
+                    the customer has not paid anything yet. The unpaid amount
                     becomes the customer's outstanding balance.
                   </p>
+
+                  <label className="record-field">
+                    <span>Payment received date (only if a payment was made)</span>
+                    <input
+                      type="date"
+                      value={paymentDate}
+                      max={todayKey}
+                      onChange={(event) => setPaymentDate(event.target.value)}
+                    />
+                    <small>If the customer pays nothing now, leave the amount at ₦0. Choose a date only when money was actually received.</small>
+                  </label>
 
                   <div className="payment-method-options">
                     <button
@@ -1281,7 +1333,7 @@ function RecordSale({
                   {paymentMode === "cash" && (
                     <div className="transfer-link-box">
                       <label>
-                        <span>Initial payment from customer</span>
+                        <span>Initial payment from customer (enter 0 if none)</span>
                         <div className="money-input">
                           <b>₦</b>
                           <input
@@ -1436,7 +1488,7 @@ function RecordSale({
                   {paymentMode === "transfer" && (
                     <div className="transfer-link-box">
                       <label>
-                        <span>Initial transfer payment</span>
+                        <span>Initial transfer payment (enter 0 if none)</span>
                         <div className="money-input">
                           <b>₦</b>
                           <input

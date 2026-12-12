@@ -82,7 +82,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
         { data: supplierAccountTransactions, error: supplierAccountError },
         { data: salePayments, error: salePaymentsError },
       ] = await Promise.all([
-        supabase.from("uptrend_finance_transactions").select("id,type,amount,status,category,description,reference,external_reference,metadata,created_at,updated_at").eq("user_id", user.id).eq("branch_id", branchId).eq("account_id", accountId).order("created_at", { ascending: true }),
+        supabase.from("uptrend_finance_transactions").select("id,type,amount,status,category,description,reference,external_reference,metadata,created_at,updated_at,bank_transaction_at").eq("user_id", user.id).eq("branch_id", branchId).eq("account_id", accountId).order("created_at", { ascending: true }),
         supabase.from("expenses").select("id,name,finance_transaction_id").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
         supabase.from("sales").select("id,product_name,finance_transaction_id").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("uptrend_supplier_payments").select("id,purchase_id,supplier_id,amount,payment_date,payment_method,reference,finance_transaction_id").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
@@ -90,7 +90,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
         supabase.from("uptrend_suppliers").select("id,name").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("uptrend_supplier_purchase_batches").select("id,supplier_id,total_amount,purchase_date,finance_transaction_id").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
         supabase.from("uptrend_supplier_account_transactions").select("id,supplier_id,transaction_type,amount,transaction_date,payment_method,finance_transaction_id,reference,notes,created_at").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
-        supabase.from("uptrend_sale_payments").select("id,sale_id,amount,payment_method,finance_transaction_id,created_at").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
+        supabase.from("uptrend_sale_payments").select("id,sale_id,amount,payment_method,finance_transaction_id,payment_date,created_at").eq("user_id", user.id).eq("branch_id", branchId).not("finance_transaction_id", "is", null),
       ]);
       const queryErrors = [transactionError, expensesError, salesError, supplierPaymentsError, supplierPurchasesError, suppliersError, supplierBatchesError, supplierAccountError, salePaymentsError].filter(Boolean);
       if (queryErrors.length) throw queryErrors[0];
@@ -100,11 +100,11 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
       const [cashSalesResult, cashExpensesResult, cashSalePaymentsResult, cashSupplierPaymentsResult, cashReturnsResult, cashDebtsResult, cashDebtPaymentsResult, cashFinanceResult] = await Promise.all([
         supabase.from("sales").select("id,total_selling,payment_method").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("expenses").select("amount,payment_method").eq("user_id", user.id).eq("branch_id", branchId),
-        supabase.from("uptrend_sale_payments").select("sale_id,amount,payment_method,created_at").eq("user_id", user.id).eq("branch_id", branchId),
+        supabase.from("uptrend_sale_payments").select("sale_id,amount,payment_method,created_at,payment_date").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("uptrend_supplier_payments").select("amount,payment_method").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("uptrend_sale_returns").select("refund_amount,refund_method").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("uptrend_credit_debts").select("id,sale_id").eq("user_id", user.id).eq("branch_id", branchId),
-        supabase.from("uptrend_credit_debt_payments").select("debt_id,amount,payment_method,created_at,payment_date").eq("user_id", user.id).eq("branch_id", branchId),
+        supabase.from("uptrend_credit_debt_payments").select("debt_id,amount,payment_method,created_at,payment_date,source_sale_payment_id").eq("user_id", user.id).eq("branch_id", branchId),
         supabase.from("finance_settings").select("opening_balance").eq("user_id", user.id).maybeSingle(),
       ]);
       const cashResults = [cashSalesResult, cashExpensesResult, cashSalePaymentsResult, cashSupplierPaymentsResult, cashReturnsResult, cashDebtsResult, cashDebtPaymentsResult, cashFinanceResult];
@@ -133,15 +133,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
         const method = String(payment.payment_method || "").trim().toLowerCase();
         if (method !== "cash" && method !== "") return sum;
         const debt = debtsById.get(payment.debt_id);
-        if (debt?.sale_id && payment.created_at) {
-          const paymentTime = new Date(payment.created_at).getTime();
-          const duplicate = Number.isFinite(paymentTime) && cashSalePayments.some((salePayment) => {
-            if (salePayment.sale_id !== debt.sale_id) return false;
-            const salePaymentTime = new Date(salePayment.created_at).getTime();
-            return Number.isFinite(salePaymentTime) && salePaymentTime === paymentTime && Math.abs(Number(salePayment.amount || 0) - Number(payment.amount || 0)) < 0.001;
-          });
-          if (duplicate) return sum;
-        }
+        if (payment.source_sale_payment_id) return sum;
         return sum + Number(payment.amount || 0);
       }, 0);
       const financeRows = data || [];
@@ -177,7 +169,12 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
       const salesById = new Map((linkedSales || []).map((row) => [row.id, row]));
 
       let runningBalance = opening;
-      const mapped = financeRows.map((transaction) => {
+      const effectiveOrderedRows = [...financeRows].sort((a, b) => {
+        const aDate = new Date(a.bank_transaction_at || a.created_at || 0).getTime();
+        const bDate = new Date(b.bank_transaction_at || b.created_at || 0).getTime();
+        return aDate - bDate || new Date(a.created_at || 0) - new Date(b.created_at || 0);
+      });
+      const mapped = effectiveOrderedRows.map((transaction) => {
         const amount = Number(transaction.amount || 0);
         if (transaction.status === "completed") runningBalance += transaction.type === "credit" ? amount : -amount;
         const supplierLink = supplierLinkByTransaction.get(transaction.id);
@@ -187,7 +184,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
         const sale = directSale || paymentSale;
         const expense = expensesByTransaction.get(transaction.id);
         return {
-          id: transaction.id, date: transaction.created_at, type: transaction.type,
+          id: transaction.id, date: transaction.bank_transaction_at || transaction.created_at, createdAt: transaction.created_at, hasVerifiedEffectiveDate: Boolean(transaction.bank_transaction_at), type: transaction.type,
           description: transaction.description || "Financial transaction", category: transaction.category || "Uncategorized",
           reference: transaction.reference || transaction.external_reference || "—", externalReference: transaction.external_reference || "",
           amount, status: transaction.status, balance: runningBalance,
@@ -276,10 +273,18 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
   }, [transactions]);
 
   const runManualTransaction = async ({ type, amount, category, description, reference, auditAction, auditDescription, details }) => {
-    const { error: transactionError } = await supabase.rpc("record_uptrend_manual_financial_transaction", { p_type: type, p_amount: amount, p_category: category, p_description: description || null, p_reference: reference || null, p_branch_id: branchId });
+    const defaultDate = getTransactionDateKey(new Date());
+    const effectiveDate = window.prompt("Enter the actual transaction date (YYYY-MM-DD):", defaultDate);
+    if (effectiveDate === null) return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) || Number.isNaN(new Date(`${effectiveDate}T12:00:00+01:00`).getTime())) {
+      throw new Error("Enter a valid transaction date in YYYY-MM-DD format.");
+    }
+    const effectiveAt = `${effectiveDate}T12:00:00+01:00`;
+    const { error: transactionError } = await supabase.rpc("record_uptrend_manual_financial_transaction", { p_type: type, p_amount: amount, p_category: category, p_description: description || null, p_reference: reference || null, p_branch_id: branchId, p_effective_at: effectiveAt });
     if (transactionError) throw transactionError;
     await logAudit({ branchId, action: auditAction, category: "finance", description: auditDescription, amount, currency: "NGN", details });
     await loadTransactions();
+    return true;
   };
 
   const handleDepositCash = async () => {
@@ -290,7 +295,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
     if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid deposit amount.");
     if (amount > availableCash + 0.001) return window.alert(`You cannot deposit more than your available cash of ${money(availableCash)}.`);
     if (!window.confirm(`Confirm cash deposit?\n\nAmount: ${money(amount)}\n\nThis will reduce Cash at Hand and increase your bank balance by the same amount.`)) return;
-    try { setError(""); await runManualTransaction({ type: "credit", amount, category: "cash_deposit", description: "Cash deposited into bank", auditAction: "cash_deposited_to_bank", auditDescription: `Deposited ${money(amount)} cash into bank`, details: { type: "credit", category: "cash_deposit", source: "Cash at Hand", destination: "Bank account", linked: false, linkStatus: "not_linked" } }); window.alert(`Successfully deposited ${money(amount)} into the bank.`); }
+    try { setError(""); if (!(await runManualTransaction({ type: "credit", amount, category: "cash_deposit", description: "Cash deposited into bank", auditAction: "cash_deposited_to_bank", auditDescription: `Deposited ${money(amount)} cash into bank`, details: { type: "credit", category: "cash_deposit", source: "Cash at Hand", destination: "Bank account", linked: false, linkStatus: "not_linked" } }))) return; window.alert(`Successfully deposited ${money(amount)} into the bank.`); }
     catch (e) { console.error("Cash deposit failed:", e); setError(e?.message || "Unable to deposit cash into bank."); }
   };
 
@@ -303,33 +308,65 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
     if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid withdrawal amount.");
     if (amount > bankBalance + 0.001) return window.alert(`You cannot withdraw more than the available bank balance of ${money(bankBalance)}.`);
     if (!window.confirm(`Confirm Bank to Cash transfer?\n\nAmount: ${money(amount)}\n\nYour bank balance will reduce and Cash at Hand will increase by the same amount. This is an internal transfer, not income.`)) return;
-    try { setError(""); await runManualTransaction({ type: "debit", amount, category: "cash_withdrawal", description: "Cash withdrawn from bank", auditAction: "cash_withdrawn_from_bank", auditDescription: `Withdrew ${money(amount)} from bank into Cash at Hand`, details: { type: "debit", category: "cash_withdrawal", source: "Bank account", destination: "Cash at Hand", internalTransfer: true } }); window.alert(`Successfully transferred ${money(amount)} from bank to Cash at Hand.`); }
+    try { setError(""); if (!(await runManualTransaction({ type: "debit", amount, category: "cash_withdrawal", description: "Cash withdrawn from bank", auditAction: "cash_withdrawn_from_bank", auditDescription: `Withdrew ${money(amount)} from bank into Cash at Hand`, details: { type: "debit", category: "cash_withdrawal", source: "Bank account", destination: "Cash at Hand", internalTransfer: true } }))) return; window.alert(`Successfully transferred ${money(amount)} from bank to Cash at Hand.`); }
     catch (e) { console.error("Bank to cash withdrawal failed:", e); setError(e?.message || "Unable to transfer money from bank to cash."); }
   };
 
   const handleReceive = async () => {
-    const input = window.prompt("Enter amount received:"); if (input === null) return;
-    const amount = Number(input); if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid amount greater than zero.");
+    const input = window.prompt("Enter amount received:");
+    if (input === null) return;
+    const amount = Number(input);
+    if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid amount greater than zero.");
     const options = [["sales", "Sales"], ["other_income", "Other Income"], ["cash_starting_balance", "Cash Starting Balance"], ["capital_owner_funding", "Capital / Owner Funding"], ["loan", "Loan"], ["transfer", "Transfer"], ["other", "Other"]];
-    const choice = window.prompt(`Select Money In category:\n\n${options.map((x, i) => `${i + 1}. ${x[1]}`).join("\n")}\n\nEnter the number:`); if (choice === null) return;
-    const selected = options[Number(choice) - 1]; if (!selected) return window.alert("Invalid category selection.");
-    const description = window.prompt("Enter description (optional):"); if (description === null) return;
-    const reference = window.prompt("Enter reference (optional):"); if (reference === null) return;
-    try { setError(""); await runManualTransaction({ type: "credit", amount, category: selected[0], description: description.trim(), reference: reference.trim(), auditAction: "money_received", auditDescription: `Received ${money(amount)}`, details: { type: "credit", category: selected[0], source: "Source not specified", destination: "Business funds", linked: false, linkStatus: "not_linked", relation: null, description: description.trim() || null, reference: reference.trim() || null } }); }
-    catch (e) { console.error("Money In transaction failed:", e); setError(e?.message || "Unable to record money received."); }
+    const choice = window.prompt(`Select Money In category:\n\n${options.map((x, i) => `${i + 1}. ${x[1]}`).join("\n")}\n\nEnter the number:`);
+    if (choice === null) return;
+    const selected = options[Number(choice) - 1];
+    if (!selected) return window.alert("Invalid category selection.");
+    const description = window.prompt("Enter description (optional):");
+    if (description === null) return;
+    const reference = window.prompt("Enter reference (optional):");
+    if (reference === null) return;
+    try {
+      setError("");
+      const saved = await runManualTransaction({
+        type: "credit", amount, category: selected[0], description: description.trim(), reference: reference.trim(),
+        auditAction: "money_received", auditDescription: `Received ${money(amount)}`,
+        details: { type: "credit", category: selected[0], source: "Source not specified", destination: "Business funds", linked: false, linkStatus: "not_linked", relation: null, description: description.trim() || null, reference: reference.trim() || null },
+      });
+      if (!saved) return;
+    } catch (e) {
+      console.error("Money In transaction failed:", e);
+      setError(e?.message || "Unable to record money received.");
+    }
   };
 
   const handleSend = async () => {
-    const input = window.prompt("Enter amount sent:"); if (input === null) return;
-    const amount = Number(input); if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid amount greater than zero.");
+    const input = window.prompt("Enter amount sent:");
+    if (input === null) return;
+    const amount = Number(input);
+    if (!Number.isFinite(amount) || amount <= 0) return window.alert("Enter a valid amount greater than zero.");
     const options = [["expenses", "Expenses"], ["goods_purchase", "Goods Purchase"], ["supplier_payment", "Supplier Payment"], ["savings", "Savings"], ["transfer", "Transfer"], ["other", "Other"]];
-    const choice = window.prompt(`Select Money Out category:\n\n${options.map((x, i) => `${i + 1}. ${x[1]}`).join("\n")}\n\nEnter the number:`); if (choice === null) return;
-    const selected = options[Number(choice) - 1]; if (!selected) return window.alert("Invalid category selection.");
-    const description = window.prompt("Enter description (optional):"); if (description === null) return;
-    const destination = window.prompt("Who or what was the money sent to? (optional):"); if (destination === null) return;
-    const reference = window.prompt("Enter reference (optional):"); if (reference === null) return;
-    try { setError(""); await runManualTransaction({ type: "debit", amount, category: selected[0], description: description.trim(), reference: reference.trim(), auditAction: "money_sent", auditDescription: `Sent ${money(amount)}`, details: { type: "debit", category: selected[0], source: "Business funds", destination: destination.trim() || null, linked: false, linkStatus: "not_linked", relation: null, description: description.trim() || null, reference: reference.trim() || null } }); }
-    catch (e) { console.error("Money Out transaction failed:", e); setError(e?.message || "Unable to record money sent."); }
+    const choice = window.prompt(`Select Money Out category:\n\n${options.map((x, i) => `${i + 1}. ${x[1]}`).join("\n")}\n\nEnter the number:`);
+    if (choice === null) return;
+    const selected = options[Number(choice) - 1];
+    if (!selected) return window.alert("Invalid category selection.");
+    const description = window.prompt("Enter description (optional):");
+    if (description === null) return;
+    const destination = window.prompt("Who or what was the money sent to? (optional):");
+    if (destination === null) return;
+    const reference = window.prompt("Enter reference (optional):");
+    if (reference === null) return;
+    try {
+      setError("");
+      await runManualTransaction({
+        type: "debit", amount, category: selected[0], description: description.trim(), reference: reference.trim(),
+        auditAction: "money_sent", auditDescription: `Sent ${money(amount)}`,
+        details: { type: "debit", category: selected[0], source: "Business funds", destination: destination.trim() || null, linked: false, linkStatus: "not_linked", relation: null, description: description.trim() || null, reference: reference.trim() || null },
+      });
+    } catch (e) {
+      console.error("Money Out transaction failed:", e);
+      setError(e?.message || "Unable to record money sent.");
+    }
   };
 
   const handleLinkTransaction = async () => {
@@ -434,7 +471,7 @@ function Transactions({ branchId, onOpenSupplier, onOpenSale, onOpenExpense }) {
           <div className="transaction-details-heading"><div><span>TRANSACTION DETAILS</span><h2>Movement details</h2></div><button type="button" aria-label="Close transaction details" onClick={() => setSelectedTransaction(null)}>×</button></div>
           {selectedTransaction ? <>
             <div className={`transaction-detail-hero ${selectedTransaction.type}`}><div className="transaction-detail-icon">{selectedTransaction.type === "credit" ? "↓" : selectedTransaction.type === "debit" ? "↑" : "⇄"}</div><div><span>{selectedTransaction.type === "credit" ? "Money In" : selectedTransaction.type === "debit" ? "Money Out" : "Transfer"}</span><strong>{selectedTransaction.type === "credit" ? "+" : selectedTransaction.type === "debit" ? "−" : ""}{money(selectedTransaction.amount)}</strong><small>● {formatTransactionStatus(selectedTransaction.status)}</small></div></div>
-            <div className="transaction-detail-list"><div><span>Date</span><strong>{formatTransactionDate(selectedTransaction.date)}</strong></div><div><span>Description</span><strong>{selectedTransaction.description}</strong></div><div><span>Category</span><strong>{selectedTransaction.category}</strong></div><div><span>Reference</span><strong>{selectedTransaction.reference}</strong></div></div>
+            <div className="transaction-detail-list"><div><span>Date</span><strong>{formatTransactionDate(selectedTransaction.date)}</strong></div>{!selectedTransaction.hasVerifiedEffectiveDate && <div><span>Date note</span><strong>Original transaction date unavailable; showing record creation date.</strong></div>}<div><span>Description</span><strong>{selectedTransaction.description}</strong></div><div><span>Category</span><strong>{selectedTransaction.category}</strong></div><div><span>Reference</span><strong>{selectedTransaction.reference}</strong></div></div>
             <div className={`transaction-link-card ${selectedTransaction.linked ? "linked" : "unlinked"}`}>
               <span>{selectedTransaction.linked ? "LINKED RECORD" : "UNLINKED TRANSACTION"}</span>
               <strong>{selectedTransaction.linked ? selectedTransaction.linkedLabel : "This bank movement is not linked to another record."}</strong>
