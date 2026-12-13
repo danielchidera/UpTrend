@@ -806,24 +806,6 @@ const handleDisableAppLock = async () => {
 
     setSecuritySaving(true);
 
-    const highExpenseThreshold = Number(notificationPreferences.highExpenseThreshold);
-    const dailyExpenseLimit = Number(notificationPreferences.dailyExpenseLimit);
-
-    if (
-      (notificationPreferences.highExpense && (!Number.isFinite(highExpenseThreshold) || highExpenseThreshold <= 0)) ||
-      ((notificationPreferences.dailySpendingWarning || notificationPreferences.dailySpendingLimit) && (!Number.isFinite(dailyExpenseLimit) || dailyExpenseLimit <= 0))
-    ) {
-      setNotificationError("Enter a valid amount greater than zero for each enabled spending threshold.");
-      setNotificationSaving(false);
-      return;
-    }
-
-    const preferencesToSave = {
-      ...notificationPreferences,
-      highExpenseThreshold,
-      dailyExpenseLimit,
-    };
-
     const { error } =
       await supabase.auth.updateUser({
         password: newPassword,
@@ -1110,29 +1092,55 @@ const handleDisableAppLock = async () => {
     setNotificationError("");
     setNotificationMessage("");
 
-    const { error } =
-      await supabase.auth.updateUser({
+    const highExpenseThreshold = Number(notificationPreferences.highExpenseThreshold);
+    const dailyExpenseLimit = Number(notificationPreferences.dailyExpenseLimit);
+
+    if (
+      notificationPreferences.highExpense &&
+      (!Number.isFinite(highExpenseThreshold) || highExpenseThreshold <= 0)
+    ) {
+      setNotificationError("Enter a valid high-value expense threshold greater than zero.");
+      setNotificationSaving(false);
+      return;
+    }
+
+    if (
+      (notificationPreferences.dailySpendingWarning || notificationPreferences.dailySpendingLimit) &&
+      (!Number.isFinite(dailyExpenseLimit) || dailyExpenseLimit <= 0)
+    ) {
+      setNotificationError("Enter a valid daily spending limit greater than zero.");
+      setNotificationSaving(false);
+      return;
+    }
+
+    const preferencesToSave = {
+      ...notificationPreferences,
+      highExpenseThreshold,
+      dailyExpenseLimit,
+    };
+
+    try {
+      const { data, error } = await supabase.auth.updateUser({
         data: {
-          notification_preferences:
-            preferencesToSave,
+          notification_preferences: preferencesToSave,
         },
       });
 
-    if (error) {
-      setNotificationError(error.message);
-    } else {
-      setNotificationMessage(
-        "Notification preferences saved successfully."
-      );
+      if (error) throw error;
 
+      // Keep the visible form in sync with the values confirmed by Supabase.
+      setNotificationPreferences(preferencesToSave);
+      setNotificationMessage("Notification preferences saved successfully.");
       window.dispatchEvent(
-        new CustomEvent(
-          "uptrend:notification-settings-changed"
-        )
+        new CustomEvent("uptrend:notification-settings-changed")
       );
+    } catch (error) {
+      setNotificationError(
+        error?.message || "Could not save notification preferences. Please try again."
+      );
+    } finally {
+      setNotificationSaving(false);
     }
-
-    setNotificationSaving(false);
   };
 
   const handleProfileSave = async (event) => {

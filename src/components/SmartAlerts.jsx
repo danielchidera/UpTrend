@@ -276,6 +276,7 @@ function SmartAlerts({
     enabled: true,
     inventory: true,
     payments: true,
+    transactions: true,
     salesExpenses: true,
     targets: true,
     highExpense: true,
@@ -435,6 +436,8 @@ function SmartAlerts({
             saved.inventory !== false,
           payments:
             saved.payments !== false,
+          transactions:
+            saved.transactions !== false,
           salesExpenses:
             saved.salesExpenses !== false,
           targets:
@@ -2578,12 +2581,48 @@ function SmartAlerts({
      STAGE 7B: DATABASE NOTIFICATION FILTERS AND ACTIONS
   ======================================================= */
 
+  // Apply the user's saved notification preferences to persisted
+  // notifications as well as the calculated Smart Alerts above.
+  const filteredDatabaseNotifications = useMemo(() => {
+    if (!notificationPreferences.enabled) {
+      return [];
+    }
+
+    return databaseNotifications.filter((notification) => {
+      const category = String(notification.category || "").toLowerCase();
+
+      if (category === "inventory") {
+        return notificationPreferences.inventory;
+      }
+
+      // Supplier purchase, payment and overdue notifications use the
+      // existing Payments preference in Settings.
+      if (category === "suppliers" || category === "payments") {
+        return notificationPreferences.payments;
+      }
+
+      if (category === "transactions") {
+        return notificationPreferences.transactions;
+      }
+
+      if (category === "sales" || category === "expenses") {
+        return notificationPreferences.salesExpenses;
+      }
+
+      if (category === "targets") {
+        return notificationPreferences.targets;
+      }
+
+      return true;
+    });
+  }, [databaseNotifications, notificationPreferences]);
+
   const unreadAlerts = useMemo(
     () =>
-      databaseNotifications.filter(
+      filteredDatabaseNotifications.filter(
         (notification) => !notification.is_read
       ),
-    [databaseNotifications]
+    [filteredDatabaseNotifications]
   );
 
   const visibleAlerts = useMemo(() => {
@@ -2592,14 +2631,14 @@ function SmartAlerts({
     }
 
     if (activeFilter === "important") {
-      return databaseNotifications.filter(
+      return filteredDatabaseNotifications.filter(
         (notification) => notification.is_important
       );
     }
 
-    return databaseNotifications;
+    return filteredDatabaseNotifications;
   }, [
-    databaseNotifications,
+    filteredDatabaseNotifications,
     unreadAlerts,
     activeFilter,
   ]);
@@ -2811,10 +2850,10 @@ function SmartAlerts({
 
   const notificationSignature =
     useMemo(() => {
-      return databaseNotifications
+      return filteredDatabaseNotifications
         .map((notification) => notification.id)
         .join("||");
-    }, [databaseNotifications]);
+    }, [filteredDatabaseNotifications]);
 
   /* =======================================================
      REPORT ALERT STATE TO HEADER
@@ -2865,7 +2904,7 @@ function SmartAlerts({
             className={activeFilter === "all" ? "active" : ""}
             onClick={() => setActiveFilter("all")}
           >
-            All <span>{databaseNotifications.length}</span>
+            All <span>{filteredDatabaseNotifications.length}</span>
           </button>
 
           <button
@@ -2883,7 +2922,7 @@ function SmartAlerts({
           >
             Important
             <span>
-              {databaseNotifications.filter(
+              {filteredDatabaseNotifications.filter(
                 (notification) => notification.is_important
               ).length}
             </span>
@@ -2962,11 +3001,14 @@ function SmartAlerts({
               (
                 alert.category === "inventory"
                   ? "▣"
-                  : alert.category === "payments"
+                  : alert.category === "payments" ||
+                      alert.category === "suppliers"
                     ? "₦"
-                    : alert.category === "targets"
-                      ? "◎"
-                      : "!"
+                    : alert.category === "transactions"
+                      ? "↔"
+                      : alert.category === "targets"
+                        ? "◎"
+                        : "!"
               );
 
             return (

@@ -35,6 +35,7 @@ function CreditDebt({
   onUpgrade,
   customerId = null,
   customerName = "",
+  branchId,
 }) {
   const customerMode = Boolean(customerId);
 
@@ -91,6 +92,12 @@ function CreditDebt({
       } = await supabase.auth.getUser();
 
       if (!user) return;
+      if (!branchId) {
+        setDebts([]);
+        setPayments([]);
+        setCustomers([]);
+        return;
+      }
 
       const [
         debtsResult,
@@ -101,6 +108,7 @@ function CreditDebt({
           .from("uptrend_credit_debts")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("created_at", {
             ascending: false,
           }),
@@ -109,6 +117,7 @@ function CreditDebt({
           .from("uptrend_credit_debt_payments")
           .select("*")
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("payment_date", {
             ascending: false,
           })
@@ -122,6 +131,7 @@ function CreditDebt({
             "id, name, phone, email"
           )
           .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .order("name", {
             ascending: true,
           }),
@@ -176,7 +186,7 @@ function CreditDebt({
 
   useEffect(() => {
     loadData();
-  }, [customerId]);
+  }, [customerId, branchId]);
 
   /*
    * Payment totals are calculated from the ledger.
@@ -413,9 +423,13 @@ function CreditDebt({
           "Your session has expired."
         );
       }
+      if (!branchId) {
+        throw new Error("Select a branch before saving a credit record.");
+      }
 
       const payload = {
         user_id: user.id,
+        branch_id: branchId,
         customer_id:
           form.customerId || null,
         description:
@@ -453,10 +467,9 @@ function CreditDebt({
             "uptrend_credit_debts"
           )
           .update(payload)
-          .eq(
-            "id",
-            editingDebt.id
-          );
+          .eq("id", editingDebt.id)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId);
       } else {
         result = await supabase
           .from(
@@ -682,7 +695,9 @@ function CreditDebt({
             "uptrend_credit_debts"
           )
           .delete()
-          .eq("id", debt.id);
+          .eq("id", debt.id)
+          .eq("user_id", debt.user_id)
+          .eq("branch_id", branchId);
 
       if (error) throw error;
 
