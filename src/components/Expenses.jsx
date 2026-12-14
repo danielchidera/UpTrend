@@ -111,6 +111,8 @@ function Expenses({
 
   const [showRecurringForm, setShowRecurringForm] =
     useState(false);
+  const [editingRecurringId, setEditingRecurringId] = useState(null);
+  const [savingRecurring, setSavingRecurring] = useState(false);
 
   const [recurringForm, setRecurringForm] = useState({
     name: "",
@@ -120,6 +122,8 @@ function Expenses({
     paymentMethod: "cash",
     frequency: "monthly",
     startDate: getToday(),
+    endDate: "",
+    selectedWeekdays: [1],
     timeOfDay: "09:00",
   });
 
@@ -166,20 +170,18 @@ function Expenses({
         page: "expenses",
         context: "recurring-expense-form",
         steps: [
-          { target: ".recurring-expense-form", title: "Recurring Expense Setup", text: "Create a schedule for a regular business cost. Complete the details so UpTrend knows what expense to record and when it becomes due." },
-          { target: ".recurring-expense-form .expense-field:nth-child(1)", title: "Expense Name", text: "Enter the name of the regular cost, such as Shop Rent, Staff Salary or Internet Subscription." },
-          { target: ".recurring-expense-form .expense-field:nth-child(2)", title: "Category", text: "Select the category that best describes this recurring cost. This helps organise your expense reports." },
-          { target: ".recurring-expense-form .expense-field:nth-child(3)", title: "Amount", text: "Enter the amount expected for each occurrence of this expense." },
-          { target: ".recurring-expense-form .expense-field:nth-child(4)", title: "Frequency", text: "Choose Daily, Weekly, Monthly or Yearly to define how often the expense repeats." },
-          { target: ".recurring-expense-form .expense-field:nth-child(5)", title: "Start Date", text: "Choose the date the recurring expense schedule should begin. This date also becomes its initial next due date." },
-          { target: ".recurring-expense-form .expense-field:nth-child(6)", title: "Time to Record", text: "Choose the time of day the scheduled expense should be recorded." },
-          { target: ".recurring-expense-form .expense-field:nth-child(7)", title: "Payment Method", text: "Choose whether this regular expense is paid using cash or bank transfer." },
-          { target: ".recurring-expense-form .expense-field-full", title: "Optional Note", text: "Add extra information about the recurring expense. This field is optional." },
-          { target: ".recurring-expense-form .expense-form-footer", title: "Save Recurring Expense", text: "Save Recurring Expense creates the schedule. Cancel closes the form without saving it. The schedule will appear in your recurring expenses list." }
+          { target: ".recurring-expense-form", title: editingRecurringId ? "Edit Recurring Expense" : "Recurring Expense Setup", text: "Set the amount, frequency, start date and optional end date for this regular business cost." },
+          { target: ".recurring-field-name", title: "Expense Name", text: "Enter the name of the regular cost, such as Shop Rent, Staff Salary or Internet Subscription." },
+          { target: ".recurring-field-frequency", title: "Frequency", text: "Choose Daily, Weekly, Monthly or Yearly. Weekday selection applies to weekly schedules." },
+          { target: ".recurring-field-start", title: "Start Date", text: "Choose the first date on which this schedule may run." },
+          { target: ".recurring-field-end", title: "End Date", text: "Optionally choose the final date. The end date is inclusive." },
+          { target: ".recurring-weekday-picker", title: "Repeat on These Days", text: "For weekly schedules, select one or more weekdays. The schedule repeats every week on those days only." },
+          { target: ".recurring-field-time", title: "Time to Record", text: "Choose the time of day the scheduled expense should be recorded." },
+          { target: ".recurring-expense-form .expense-form-footer", title: "Save Schedule", text: "Save creates or updates the schedule. Cancel closes the form without saving changes." }
         ]
       }
     }));
-  }, [showRecurringForm]);
+  }, [showRecurringForm, editingRecurringId]);
 
 
   useEffect(() => {
@@ -955,15 +957,52 @@ const resetExpenseFilters = () => {
       paymentMethod: "cash",
       frequency: "monthly",
       startDate: getToday(),
+      endDate: "",
+      selectedWeekdays: [1],
       timeOfDay: "09:00",
     });
-
+    setEditingRecurringId(null);
     setRecurringError("");
     setShowRecurringForm(false);
   };
 
+  const toggleRecurringWeekday = (weekday) => {
+    setRecurringForm((current) => {
+      const selected = current.selectedWeekdays || [];
+      const next = selected.includes(weekday)
+        ? selected.filter((day) => day !== weekday)
+        : [...selected, weekday];
+      return {
+        ...current,
+        selectedWeekdays: next.sort((a, b) => a - b),
+      };
+    });
+    setRecurringError("");
+  };
+
+  const startRecurringEdit = (recurringExpense) => {
+    setEditingRecurringId(recurringExpense.id);
+    setRecurringForm({
+      name: recurringExpense.name || "",
+      category: recurringExpense.category || "General",
+      amount: String(recurringExpense.amount ?? ""),
+      note: recurringExpense.note || "",
+      paymentMethod: recurringExpense.payment_method || "cash",
+      frequency: recurringExpense.frequency || "monthly",
+      startDate: recurringExpense.start_date || getToday(),
+      endDate: recurringExpense.end_date || "",
+      selectedWeekdays: Array.isArray(recurringExpense.selected_weekdays) && recurringExpense.selected_weekdays.length
+        ? recurringExpense.selected_weekdays.map(Number)
+        : [new Date(`${recurringExpense.start_date || getToday()}T00:00:00`).getDay()],
+      timeOfDay: recurringExpense.time_of_day?.slice(0, 5) || "09:00",
+    });
+    setRecurringError("");
+    setShowRecurringForm(true);
+  };
+
   const handleRecurringSubmit = async (event) => {
     event.preventDefault();
+    if (savingRecurring) return;
 
     if (!isBusiness) {
       setHistoricalAccessOpen(true);
@@ -972,36 +1011,34 @@ const resetExpenseFilters = () => {
 
     const name = recurringForm.name.trim();
     const amount = Number(recurringForm.amount);
+    const selectedWeekdays = (recurringForm.selectedWeekdays || [])
+      .map(Number)
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+      .sort((a, b) => a - b);
 
-    if (
-      !name ||
-      !recurringForm.startDate ||
-      !recurringForm.amount
-    ) {
-      setRecurringError(
-        "Please complete all required fields."
-      );
+    if (!name || !recurringForm.startDate || !recurringForm.amount) {
+      setRecurringError("Please complete all required fields.");
       return;
     }
-
     if (!Number.isFinite(amount) || amount <= 0) {
-      setRecurringError(
-        "Please enter a valid recurring expense amount."
-      );
+      setRecurringError("Please enter a valid recurring expense amount.");
+      return;
+    }
+    if (recurringForm.endDate && recurringForm.endDate < recurringForm.startDate) {
+      setRecurringError("The end date cannot be earlier than the start date.");
+      return;
+    }
+    if (recurringForm.frequency === "weekly" && selectedWeekdays.length === 0) {
+      setRecurringError("Select at least one weekday for a weekly schedule.");
       return;
     }
 
+    setSavingRecurring(true);
     try {
       setRecurringError("");
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        setRecurringError(
-          "Your session has expired. Please sign in again."
-        );
+        setRecurringError("Your session has expired. Please sign in again.");
         return;
       }
       if (!branchId) {
@@ -1009,41 +1046,60 @@ const resetExpenseFilters = () => {
         return;
       }
 
-      const { data, error: insertError } =
-        await supabase
+      const payload = {
+        user_id: user.id,
+        branch_id: branchId,
+        name,
+        category: recurringForm.category || "General",
+        amount,
+        note: recurringForm.note.trim(),
+        payment_method: recurringForm.paymentMethod || "cash",
+        frequency: recurringForm.frequency,
+        start_date: recurringForm.startDate,
+        next_due_date: recurringForm.startDate,
+        end_date: recurringForm.endDate || null,
+        selected_weekdays: recurringForm.frequency === "weekly" ? selectedWeekdays : null,
+        time_of_day: recurringForm.timeOfDay,
+        timezone_name: editingRecurringId
+          ? (recurringExpenses.find((item) => item.id === editingRecurringId)?.timezone_name || Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos")
+          : (Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos"),
+        active: editingRecurringId
+          ? Boolean(recurringExpenses.find((item) => item.id === editingRecurringId)?.active)
+          : true,
+      };
+
+      let data;
+      let saveError;
+      if (editingRecurringId) {
+        const result = await supabase
           .from("uptrend_recurring_expenses")
-          .insert({
-            user_id: user.id,
-            branch_id: branchId,
-            name,
-            category:
-              recurringForm.category || "General",
-            amount,
-            note: recurringForm.note.trim(),
-            payment_method:
-              recurringForm.paymentMethod || "cash",
-            frequency: recurringForm.frequency,
-            start_date: recurringForm.startDate,
-            next_due_date: recurringForm.startDate,
-            time_of_day: recurringForm.timeOfDay,
-            active: true,
-          })
+          .update(payload)
+          .eq("id", editingRecurringId)
+          .eq("user_id", user.id)
+          .eq("branch_id", branchId)
           .select("*")
           .single();
-
-      if (insertError) {
-        throw insertError;
+        data = result.data;
+        saveError = result.error;
+      } else {
+        const result = await supabase
+          .from("uptrend_recurring_expenses")
+          .insert(payload)
+          .select("*")
+          .single();
+        data = result.data;
+        saveError = result.error;
       }
+      if (saveError) throw saveError;
 
-      setRecurringExpenses((current) =>
-        [...current, data].sort(
-          (a, b) =>
-            String(a.next_due_date).localeCompare(
-              String(b.next_due_date)
-            )
-        )
-      );
+      setRecurringExpenses((current) => {
+        const next = editingRecurringId
+          ? current.map((item) => item.id === editingRecurringId ? data : item)
+          : [...current, data];
+        return next.sort((a, b) => String(a.next_due_date || "").localeCompare(String(b.next_due_date || "")));
+      });
 
+      const wasEditing = Boolean(editingRecurringId);
       setRecurringForm({
         name: "",
         category: "General",
@@ -1052,46 +1108,46 @@ const resetExpenseFilters = () => {
         paymentMethod: "cash",
         frequency: "monthly",
         startDate: getToday(),
+        endDate: "",
+        selectedWeekdays: [1],
         timeOfDay: "09:00",
       });
-
+      setEditingRecurringId(null);
       setShowRecurringForm(false);
 
       try {
         await logAudit({
           branchId,
-        action: "recurring_expense_created",
-        category: "expenses",
-        description: `Created recurring expense: ${data.name}`,
-        entityType: "recurring_expense",
-        entityId: data.id,
-        amount: Number(data.amount || 0),
-        currency: "NGN",
-        details: {
-          name: data.name,
-          category: data.category || "General",
-          frequency: data.frequency,
-          startDate: data.start_date,
-          nextDueDate: data.next_due_date,
-          timeOfDay: data.time_of_day,
-          paymentMethod: data.payment_method || "cash",
-          active: Boolean(data.active),
-          source: "Recurring expenses",
-          destination: `Expense: ${data.name}`,
-        },
-      });
+          action: wasEditing ? "recurring_expense_updated" : "recurring_expense_created",
+          category: "expenses",
+          description: `${wasEditing ? "Updated" : "Created"} recurring expense: ${data.name}`,
+          entityType: "recurring_expense",
+          entityId: data.id,
+          amount: Number(data.amount || 0),
+          currency: "NGN",
+          details: {
+            name: data.name,
+            category: data.category || "General",
+            frequency: data.frequency,
+            startDate: data.start_date,
+            endDate: data.end_date,
+            selectedWeekdays: data.selected_weekdays,
+            nextDueDate: data.next_due_date,
+            timeOfDay: data.time_of_day,
+            paymentMethod: data.payment_method || "cash",
+            active: Boolean(data.active),
+            source: "Recurring expenses",
+            destination: `Expense: ${data.name}`,
+          },
+        });
       } catch (auditError) {
         console.warn("Recurring expense audit log failed:", auditError);
       }
     } catch (saveError) {
-      console.error(
-        "Recurring expense save error:",
-        saveError
-      );
-
-      setRecurringError(
-        "We couldn't save the recurring expense. Please try again."
-      );
+      console.error("Recurring expense save error:", saveError);
+      setRecurringError("We couldn't save the recurring expense. Please try again.");
+    } finally {
+      setSavingRecurring(false);
     }
   };
 
@@ -1148,6 +1204,8 @@ const resetExpenseFilters = () => {
           category: data.category || "General",
           frequency: data.frequency,
           startDate: data.start_date,
+          endDate: data.end_date,
+          selectedWeekdays: data.selected_weekdays,
           nextDueDate: data.next_due_date,
           timeOfDay: data.time_of_day,
           paymentMethod: data.payment_method || "cash",
@@ -1227,6 +1285,8 @@ const resetExpenseFilters = () => {
             category: recurringExpense.category || "General",
             frequency: recurringExpense.frequency,
             startDate: recurringExpense.start_date,
+            endDate: recurringExpense.end_date,
+            selectedWeekdays: recurringExpense.selected_weekdays,
             nextDueDate: recurringExpense.next_due_date,
             timeOfDay: recurringExpense.time_of_day,
             paymentMethod: recurringExpense.payment_method || "cash",
@@ -2634,10 +2694,25 @@ financeTransactionId:
               type="button"
               className="expense-add-button"
               onClick={() => {
-                setShowRecurringForm(
-                  (current) => !current
-                );
-                setRecurringError("");
+                if (showRecurringForm) {
+                  resetRecurringForm();
+                } else {
+                  setEditingRecurringId(null);
+                  setRecurringForm({
+                    name: "",
+                    category: "General",
+                    amount: "",
+                    note: "",
+                    paymentMethod: "cash",
+                    frequency: "monthly",
+                    startDate: getToday(),
+                    endDate: "",
+                    selectedWeekdays: [1],
+                    timeOfDay: "09:00",
+                  });
+                  setShowRecurringForm(true);
+                  setRecurringError("");
+                }
               }}
             >
               <span>+</span>
@@ -2653,7 +2728,7 @@ financeTransactionId:
               onSubmit={handleRecurringSubmit}
             >
               <div className="expense-form-grid">
-                <label className="expense-field">
+                <label className="expense-field recurring-field-name">
                   <span>Expense name</span>
 
                   <input
@@ -2716,7 +2791,7 @@ financeTransactionId:
                   </div>
                 </label>
 
-                <label className="expense-field">
+                <label className="expense-field recurring-field-frequency">
                   <span>Frequency</span>
 
                   <select
@@ -2746,7 +2821,7 @@ financeTransactionId:
                   </select>
                 </label>
 
-                <label className="expense-field">
+                <label className="expense-field recurring-field-start">
                   <span>Start date</span>
 
                   <input
@@ -2761,7 +2836,52 @@ financeTransactionId:
                   />
                 </label>
 
-                <label className="expense-field">
+                <label className="expense-field recurring-field-end">
+                  <span>End date <small>(optional)</small></span>
+                  <input
+                    type="date"
+                    min={recurringForm.startDate || undefined}
+                    value={recurringForm.endDate}
+                    onChange={(event) => updateRecurringField("endDate", event.target.value)}
+                  />
+                </label>
+
+                {recurringForm.frequency === "weekly" && (
+                  <div className="expense-field expense-field-full recurring-weekday-picker">
+                    <span>Repeat on these weekdays</span>
+                    <p className="recurring-weekday-hint">
+                      Select one or more days. This pattern repeats every week.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" }}>
+                      {[
+                        { label: "Mon", value: 1 },
+                        { label: "Tue", value: 2 },
+                        { label: "Wed", value: 3 },
+                        { label: "Thu", value: 4 },
+                        { label: "Fri", value: 5 },
+                        { label: "Sat", value: 6 },
+                        { label: "Sun", value: 0 },
+                      ].map((day) => {
+                        const checked = (recurringForm.selectedWeekdays || []).includes(day.value);
+                        return (
+                          <label
+                            key={day.value}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 10px", border: "1px solid var(--border-color, #d1d5db)", borderRadius: "8px", cursor: "pointer" }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleRecurringWeekday(day.value)}
+                            />
+                            <span>{day.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <label className="expense-field recurring-field-time">
                   <span>Time to record</span>
 
                   <input
@@ -2822,8 +2942,10 @@ financeTransactionId:
 
               <div className="expense-form-footer">
                 <p>
-                  UpTrend will use this schedule to record
-                  the expense when it becomes due.
+                  {recurringForm.frequency === "weekly" && (recurringForm.selectedWeekdays || []).length > 0
+                    ? `Repeats every week on ${(recurringForm.selectedWeekdays || []).map((value) => ({0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}[value])).join(", ")}. `
+                    : "UpTrend will use this schedule to record the expense when it becomes due. "}
+                  {recurringForm.endDate ? `The final eligible date is ${recurringForm.endDate}.` : "There is no end date unless you set one."}
                 </p>
 
                 <div>
@@ -2838,8 +2960,9 @@ financeTransactionId:
                   <button
                     type="submit"
                     className="expense-save"
+                    disabled={savingRecurring}
                   >
-                    Save Recurring Expense
+                    {savingRecurring ? "Saving..." : editingRecurringId ? "Update Recurring Expense" : "Save Recurring Expense"}
                     <span>→</span>
                   </button>
                 </div>
@@ -2881,6 +3004,10 @@ financeTransactionId:
                         {recurringExpense.category}
                         {" · "}
                         {recurringExpense.frequency}
+                        {recurringExpense.frequency === "weekly" && Array.isArray(recurringExpense.selected_weekdays) && recurringExpense.selected_weekdays.length > 0
+                          ? ` · ${recurringExpense.selected_weekdays.map((value) => ({0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}[Number(value)])).join(", ")}`
+                          : ""}
+                        {recurringExpense.end_date ? ` · Ends ${recurringExpense.end_date}` : " · No end date"}
                       </span>
                     </div>
 
@@ -2901,6 +3028,12 @@ financeTransactionId:
                     </div>
 
                     <div className="recurring-expense-actions">
+                      <button
+                        type="button"
+                        onClick={() => startRecurringEdit(recurringExpense)}
+                      >
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
